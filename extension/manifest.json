@@ -1,0 +1,5 @@
+{
+ "manifest_version":3,"name":"微信读书朗读验证器","version":"0.0.1",
+ "description":"本机正文和语音验证；自动翻页默认关闭。",
+ "content_scripts":[{"matches":["https://weread.qq.com/web/reader/*"],"js":["core.js","adapter.js","probe.js"],"run_at":"document_idle"}]
+}

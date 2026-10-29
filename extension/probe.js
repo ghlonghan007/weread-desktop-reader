@@ -1,0 +1,96 @@
+(() => {
+ 'use strict';
+ if(document.getElementById('weread-narration-probe'))return;
+ const host=document.createElement('div');host.id='weread-narration-probe';
+ host.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647';
+ const ui=host.attachShadow({mode:'closed'});
+ ui.innerHTML=`<style>
+ :host{all:initial}section{font:14px/1.6 system-ui;color:#17263a;background:#fff;border:1px solid #ccd8e4;border-radius:16px;box-shadow:0 12px 48px #0003;width:320px;padding:18px;max-height:80vh;overflow:auto}h2{margin:0;font-size:18px}small{color:#5a6c80}button,select,input{font:inherit}button{border:1px solid #bbcbd9;border-radius:8px;background:#f4f8fc;padding:6px 10px;cursor:pointer;margin:4px 2px}button:focus-visible{outline:2px solid #176dc2}textarea{box-sizing:border-box;width:100%;height:100px;font:13px/1.5 system-ui}select{max-width:100%}label{display:block;margin:8px 0}output{display:block;color:#275c80;white-space:pre-wrap}details{margin-top:8px}</style>
+ <section aria-label="朗读验证面板"><h2>微信读书 · 朗读验证</h2><small>先检查正文，再试听。桌面版可行性探针。</small>
+ <div><button id="inspect">检查本页</button><button id="sample">试听声音</button></div>
+ <output id="status" aria-live="polite">等待检查</output>
+ <label>中文声音<select id="voice" aria-label="中文声音"></select></label>
+ <label>语速 <input id="rate" aria-label="语速" type="range" min="0.5" max="2" step="0.1" value="1"><span id="speed">1.0×</span></label>
+ <details><summary>本页文字预览（仅本机内存）</summary><textarea id="preview" readonly aria-label="本页文字预览"></textarea></details>
+ <label><input id="confirmed" type="checkbox">已核对预览是当前页正文</label>
+ <label><input id="auto" type="checkbox">实验：读完自动翻页（需先验证按钮）</label>
+ <button id="start">朗读本页</button><button id="pause">暂停</button><button id="resume">继续</button><button id="stop">停止</button>
+ <small>识别不到文字时不会翻页。最小化、跨章及页面适配尚待实测。</small></section>`;
+ document.documentElement.append(host);
+ const $=id=>ui.getElementById(id),synth=window.speechSynthesis;
+ const engine=new WeReadCore.Playback();let page=null,voices=[],active=null,turnTimer=null;
+ const status=s=>{$('status').textContent=s;};
+ const visible=el=>{
+  if(el.closest('#weread-narration-probe,[hidden],[aria-hidden="true"]'))return false;
+  const css=getComputedStyle(el);return css.display!=='none'&&css.visibility!=='hidden'&&el.getClientRects().length>0;
+ };
+ const read=()=>({...WeReadAdapter.inspect(document,visible),url:location.href});
+ const same=(a,b)=>a&&b&&a.url===b.url&&a.text===b.text&&a.status===b.status;
+ function cancel(message){engine.stop();clearTimeout(turnTimer);synth?.cancel();active=null;if(message)status(message);}
+ function refresh(){
+  cancel();page=read();$('confirmed').checked=false;$('preview').value=page.text;
+  const labels={ready:'找到候选正文',blocked:'页面要求登录、验证或阅读权限',unsupported:'Canvas 页面未找到可靠文字，需要进一步适配',ambiguous:'多个正文区域，暂不自动选择',loading:'尚未定位正文；可能仍在加载或页面结构不支持'};
+  status(`${labels[page.status]}\n正文 ${page.text.length} 字；下一页按钮：${page.nextFound?'找到候选':'未确认'}；中文声音 ${voices.length} 个`);
+ }
+ function loadVoices(){
+  const previous=$('voice').value;voices=(synth?.getVoices()||[]).filter(v=>/^zh|^cmn/i.test(v.lang));
+  $('voice').replaceChildren();
+  voices.forEach((v,i)=>{const opt=document.createElement('option');opt.value=String(i);opt.textContent=`${v.name}${v.localService?'（本机）':'（联网）'}`;$('voice').append(opt);});
+  if(voices[Number(previous)])$('voice').value=previous;
+ }
+ function utter(text,done,token,index){
+  const voice=voices[Number($('voice').value)];if(!synth||!voice){cancel('未发现中文声音，请检查系统语音配置。');return;}
+  active=new SpeechSynthesisUtterance(text);active.lang=voice.lang;active.voice=voice;active.rate=Number($('rate').value);
+  active.onend=done;active.onerror=()=>{if(token===engine.generation&&index===engine.index)cancel('语音播放失败，请重新检查后重试。');};
+  synth.speak(active);
+ }
+ function speak(){
+  const token=engine.generation,index=engine.index;
+  if(!same(page,read())){cancel('页面已变化，请重新检查正文。');return;}
+  status(`朗读 ${index+1}/${engine.sentences.length}`);
+  utter(engine.sentences[index],()=>action(engine.end(token,index)),token,index);
+ }
+ function action(result){
+  if(result==='next')speak();
+  if(result==='turn')turn();
+ }
+ function turn(){
+  if(!$('auto').checked){cancel('本页朗读完成。');return;}
+  const now=read();
+  if(!same(page,now)||!now.next){cancel('无法确认页面或下一页按钮，请手动翻页并重新检查。');return;}
+  const token=engine.generation,old=page;status('等待翻页完成…');now.next.click();
+  const deadline=Date.now()+10000;let candidate=null,stableSince=0;
+  function wait(){
+   if(token!==engine.generation)return;
+   const next=read();
+   if(next.status==='blocked'){cancel('需要登录、验证或阅读权限，已停止。');return;}
+   // Probe deliberately requires changed text; identical-text pages require stronger position evidence.
+   if(next.status==='ready'&&!same(old,next)){
+    if(same(candidate,next)&&Date.now()-stableSince>=800){page=next;$('preview').value=page.text;engine.start(WeReadCore.split(page.text));speak();return;}
+    if(!same(candidate,next)){candidate=next;stableSince=Date.now();}
+   }
+   if(Date.now()>deadline){cancel('翻页未得到可靠确认，已暂停。请检查当前页。');return;}
+   turnTimer=setTimeout(wait,200);
+  }wait();
+ }
+ $('inspect').onclick=refresh;
+ $('start').onclick=()=>{
+  const now=read();
+  if(!$('confirmed').checked||!same(page,now)||now.status!=='ready'){status('请先检查本页并核对文字预览。');return;}
+  cancel();engine.start(WeReadCore.split(page.text));speak();
+ };
+ $('pause').onclick=()=>{if(engine.state==='speaking'){engine.pause();synth.pause();status('已暂停');}};
+ $('resume').onclick=()=>{const r=engine.resume();if(r==='resume'){synth.resume();status('继续朗读');}else action(r);};
+ $('stop').onclick=()=>cancel('已停止');
+ $('sample').onclick=()=>{cancel();utter('你好，这是微信读书朗读声音测试。',()=>status('试听完成'),engine.generation,engine.index);};
+ $('rate').oninput=()=>{$('speed').textContent=Number($('rate').value).toFixed(1)+'×';};
+ // Cancel before the site's handlers can turn a page. Panel actions are inside the shadow tree.
+ document.addEventListener('click',e=>{if(e.isTrusted&&!e.composedPath().includes(host)&&['speaking','paused','turning'].includes(engine.state))cancel('页面操作已停止朗读，请重新检查。');},true);
+ document.addEventListener('keydown',e=>{if(!e.composedPath().includes(host)&&['ArrowLeft','ArrowRight','PageDown','PageUp',' '].includes(e.key))cancel('键盘导航已停止朗读，请重新检查。');},true);
+ const observer=new MutationObserver(()=>{
+  if(['speaking','paused'].includes(engine.state)&&!same(page,read()))cancel('正文或访问状态发生变化，请重新检查。');
+ });
+ observer.observe(document.body,{subtree:true,childList:true,characterData:true});
+ window.addEventListener('pagehide',()=>{cancel();observer.disconnect();});
+ synth?.addEventListener('voiceschanged',loadVoices);loadVoices();
+})();
