@@ -1,0 +1,13 @@
+schema: spec-driven
+context: |
+  项目：微信读书桌面朗读器，中文文档，Windows/macOS 为目标。
+  已授权：创建本地项目并开始 OpenSpec；当前产物是开发提案，尚未实现。
+  MVP：官方网页登录、本机会话、当前页正文提取、语音朗读、按播放结束翻页、跨章续读、恢复进度。
+  可行性优先：登录后的正文获取、翻页确认、后台播放尚未验证；先做 spike 再确定桌面框架。
+  全书获取为后续研究，OCR 为备选，REA 为可选分析工具，均非首版必需依赖。
+  不自动购买、不绕过账号访问权限；凭据与正文不进源码或日志。
+rules:
+  specs:
+    - Use SHALL or MUST and explicit WHEN/THEN scenarios.
+  tasks:
+    - 先验证实际站点，再实现；区分模拟测试和真实登录验收。
