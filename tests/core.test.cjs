@@ -1,0 +1,40 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {split,Playback}=require('../extension/core.js');
+test('分句保留重复正文、标点、尾句和引号',()=>{
+ assert.deepEqual(split('你好！你好！“继续。”尾句'),['你好！','你好！','“继续。”','尾句']);
+ assert.deepEqual(split('  \n '),[]);
+});
+test('停止后旧完成事件不能触发翻页',()=>{
+ const p=new Playback(); const token=p.start(['一句。']); p.stop();
+ assert.equal(p.end(token,0),'ignore');
+});
+test('每句完成事件只能消费一次',()=>{
+ const p=new Playback();const t=p.start(['一。','二。']);
+ assert.equal(p.end(t,0),'next');assert.equal(p.end(t,0),'ignore');
+ assert.equal(p.end(t,1),'turn');assert.equal(p.end(t,1),'ignore');
+});
+test('暂停期间完成的最后一句在继续时才请求翻页',()=>{
+ const p=new Playback();const t=p.start(['一。']);p.pause();
+ assert.equal(p.end(t,0),'hold');assert.equal(p.resume(),'turn');
+ assert.equal(p.resume(),'ignore');
+});
+test('暂停和继续不能丢失未完成句子',()=>{
+ const p=new Playback();const t=p.start(['一。','二。']);p.pause();
+ assert.equal(p.resume(),'resume');assert.equal(p.end(t,0),'next');
+});
+test('暂停时完成非末句，继续调度下一句',()=>{
+ const p=new Playback();const t=p.start(['一。','二。']);p.pause();
+ assert.equal(p.end(t,0),'hold');assert.equal(p.resume(),'next');
+});
+test('开始新播放后忽略上次回调',()=>{
+ const p=new Playback();const t=p.start(['旧。']);const n=p.start(['新。']);
+ assert.equal(p.end(t,0),'ignore');assert.equal(p.end(n,0),'turn');
+});
+test('空正文不能开启播放',()=>{
+ assert.throws(()=>new Playback().start([]),/empty/);
+});
+test('非法暂停、继续和事件无副作用',()=>{
+ const p=new Playback();p.pause();assert.equal(p.resume(),'ignore');
+ assert.equal(p.end(0,0),'ignore');
+});
