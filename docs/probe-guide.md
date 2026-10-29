@@ -27,7 +27,7 @@
 
 在项目目录运行 `npm ci`，然后运行 `npm test`、`npm run check`、`npm run test:coverage`。
 
-16 个测试覆盖分句、重复句子保留、暂停完成、停止后回调、幂等翻页事件，以及合成 DOM 的正文顺序、隐藏提示、付费提示、多容器和 Canvas 状态。覆盖率只计算 core.js 与 adapter.js；不代表 probe.js 或整个产品覆盖率。
+33 个测试覆盖分句、重复句子保留、暂停完成、停止后回调、幂等翻页事件，以及合成 DOM 的正文顺序、隐藏提示、付费提示、多容器和 Canvas 状态。覆盖率计算 core.js、adapter.js 与 desktop/policy.cjs；不代表 probe.js 或整个产品覆盖率。
 
 ## 实测记录
 

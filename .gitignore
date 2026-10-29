@@ -9,3 +9,4 @@ work/
 *.log
 browser-profile/
 sessions/
+desktop/reader-preload.cjs

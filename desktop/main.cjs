@@ -3,7 +3,7 @@ const {app,BrowserWindow,WebContentsView,session,ipcMain,Menu}=require('electron
 const path=require('node:path');const {pathToFileURL}=require('node:url');
 const {allowedURL,isBookURL}=require('./policy.cjs');
 const smoke=process.argv.includes('--smoke-test');
-if(smoke)app.setPath('userData',path.join(__dirname,'../work/smoke-profile'));
+if(smoke)app.setPath('userData',path.join(process.cwd(),'work/smoke-profile'));
 else app.setPath('userData',path.join(app.getPath('appData'),'WereadReaderPreview'));
 app.setName('微信读书朗读器 · 验证版');
 const shellPath=path.join(__dirname,'shell.html'),shellURL=pathToFileURL(shellPath).href;

@@ -75,3 +75,11 @@ idle → extracting → speaking → turning → extracting；另有 paused、bl
 用户已要求继续实施。由于本地浏览器控制被设置禁用，先提供 Chrome/Edge 验证探针 extension/，供第 1 阶段使用。选择器及正文判断均需真实页面核实；探针的自动翻页要求文字变化并稳定 800ms，等待最多 10 秒、不自动重试。该保守实现尚不满足最终规格的全部定位要求。桌面框架仍未锁定。
 
 测试和限制见 docs/feasibility-status.md，加载方法见 docs/probe-guide.md。
+
+## 桌面验证宿主（本轮继续实施）
+
+浏览器控制仍不可用，用户再次要求继续。为了提供可由用户直接扫码验证的入口，先选择 Electron 45.1.0 作为可替换验证宿主，不把框架选择视为正文通路已证实。使用本地 BrowserWindow 工具栏和远程 WebContentsView；两者 sandbox/contextIsolation 开启，Node 集成关闭。只有本地工具栏主框架可使用受限的打开书页/导航 IPC。官方页面使用独立持久 session，预加载在隔离世界注入朗读面板，不暴露本机桥接。
+
+新增导航策略的单元测试、面板的 VM 集成测试，以及只加载本地 HTML 的启动检查。真实页面/UI/语音/最小化验证均保留待办。框架收敛仍以登录后的真实证据为准。详见 docs/desktop-guide.md。
+
+API 依据：https://www.electronjs.org/docs/latest/api/web-contents-view 与 https://www.electronjs.org/docs/latest/tutorial/security 。
