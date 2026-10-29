@@ -41,8 +41,8 @@
  function utter(text,done,token,index){
   const voice=voices[Number($('voice').value)];if(!synth||!voice){cancel('未发现中文声音，请检查系统语音配置。');return;}
   active=new SpeechSynthesisUtterance(text);active.lang=voice.lang;active.voice=voice;active.rate=Number($('rate').value);
-  active.onend=done;active.onerror=()=>{if(token===engine.generation&&index===engine.index)cancel('语音播放失败，请重新检查后重试。');};
-  synth.speak(active);
+  active.onend=()=>{if(token===engine.generation)done();};active.onerror=()=>{if(token===engine.generation&&index===engine.index)cancel('语音播放失败，请重新检查后重试。');};
+  synth.resume();synth.speak(active);
  }
  function speak(){
   const token=engine.generation,index=engine.index;
@@ -65,7 +65,7 @@
    const next=read();
    if(next.status==='blocked'){cancel('需要登录、验证或阅读权限，已停止。');return;}
    // Probe deliberately requires changed text; identical-text pages require stronger position evidence.
-   if(next.status==='ready'&&!same(old,next)){
+   if(next.status==='ready'&&next.text!==old.text){
     if(same(candidate,next)&&Date.now()-stableSince>=800){page=next;$('preview').value=page.text;engine.start(WeReadCore.split(page.text));speak();return;}
     if(!same(candidate,next)){candidate=next;stableSince=Date.now();}
    }

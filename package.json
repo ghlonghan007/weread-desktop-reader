@@ -4,10 +4,19 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "test:coverage": "node --experimental-test-coverage --test-coverage-include=\"extension/core.js\" --test-coverage-include=\"extension/adapter.js\" --test tests/*.test.cjs",
-    "check": "node --check extension/core.js && node --check extension/adapter.js && node --check extension/probe.js"
+    "test:coverage": "node --experimental-test-coverage --test-coverage-include=\"extension/core.js\" --test-coverage-include=\"extension/adapter.js\" --test-coverage-include=\"desktop/policy.cjs\" --test tests/*.test.cjs",
+    "check": "node --check extension/core.js && node --check extension/adapter.js && node --check extension/probe.js && node --check desktop/main.cjs && node --check desktop/policy.cjs && node --check desktop/shell-preload.cjs && node --check desktop/shell.js && node --check desktop/reader-preload.cjs && node --check scripts/build-preload.cjs && node --check scripts/package.cjs",
+    "build": "node scripts/build-preload.cjs",
+    "start": "npm run build && electron .",
+    "smoke:desktop": "npm run build && electron . --smoke-test",
+    "package": "npm run build && node scripts/package.cjs",
+    "pretest": "npm run build"
   },
   "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "electron": "^45.1.0",
     "linkedom": "^0.18.14"
-  }
+  },
+  "main": "desktop/main.cjs",
+  "description": "微信读书桌面朗读验证版"
 }

@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('node:fs');const vm=require('node:vm');const {parseHTML}=require('linkedom');
-function setup(){
+function setup({preload=false,origin='https://weread.qq.com'}={}){
  const {document,HTMLElement}=parseHTML('<html><body><main class="readerChapterContent">第一句。第二句。</main><button class="readerFooter_button">下一页</button></body></html>');
  HTMLElement.prototype.getClientRects=()=>[{}];
  let panel;const create=document.createElement.bind(document);
@@ -8,14 +8,16 @@ function setup(){
  let time=0,timers=[];const spoken=[];
  const synth={paused:false,getVoices:()=>[{lang:'zh-CN',name:'本地测试声',localService:true}],addEventListener(){},
   cancel(){},pause(){this.paused=true;},resume(){this.paused=false;},speak(u){spoken.push(u);}};
- const context={document,location:{href:'https://weread.qq.com/web/reader/test'},
-  window:{speechSynthesis:synth,addEventListener(){}},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
+ const events={};
+ const context={document,location:{origin,pathname:'/web/reader/test',href:'https://weread.qq.com/web/reader/test'},
+  window:{speechSynthesis:synth,addEventListener(name,callback){events[name]=callback;}},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
   MutationObserver:class{observe(){} disconnect(){}},getComputedStyle:()=>({display:'block',visibility:'visible'}),
   Date:{now:()=>time},setTimeout:fn=>{timers.push(fn);return fn;},clearTimeout:fn=>{timers=timers.filter(x=>x!==fn);}};
  vm.createContext(context);
- for(const file of ['core','adapter','probe'])vm.runInContext(fs.readFileSync(`extension/${file}.js`,'utf8'),context);
+ if(preload){vm.runInContext(fs.readFileSync('desktop/reader-preload.cjs','utf8'),context);events.DOMContentLoaded?.();}
+ else for(const file of ['core','adapter','probe'])vm.runInContext(fs.readFileSync(`extension/${file}.js`,'utf8'),context);
  // The DOM shim does not implement select value auto-selection.
- Object.defineProperty(panel.getElementById('voice'),'value',{value:'0',writable:true});
+ if(panel)Object.defineProperty(panel.getElementById('voice'),'value',{value:'0',writable:true});
  const click=id=>panel.getElementById(id).onclick();
  const start=()=>{click('inspect');panel.getElementById('confirmed').checked=true;click('start');};
  return {panel,context,document,synth,spoken,click,start,tick(){time+=250;const next=timers;timers=[];next.forEach(fn=>fn());}};
@@ -38,4 +40,23 @@ test('跨章仅 URL 变化而正文尚未更新时不得重读旧文',()=>{
 test('停止后旧试听事件不覆盖当前状态',()=>{
  const h=setup();h.click('sample');const old=h.spoken[0];h.click('stop');old.onend();
  assert.equal(h.panel.getElementById('status').textContent,'已停止');
+});
+
+test('桌面生成 preload 在隔离环境中注入朗读面板',()=>{
+ const h=setup({preload:true});assert.ok(h.panel);h.start();assert.equal(h.spoken[0].text,'第一句。');
+ assert.equal(h.context.require,undefined);assert.equal(h.context.window.reader,undefined);
+});
+test('桌面生成 preload 不向登录域注入朗读面板',()=>{
+ const h=setup({preload:true,origin:'https://open.weixin.qq.com'});assert.equal(h.panel,undefined);
+});
+test('手动页面操作使旧句子回调失效',()=>{
+ const h=setup();h.start();const old=h.spoken[0];
+ const event=h.document.createEvent('Event');event.initEvent('click',true,true);Object.defineProperty(event,'isTrusted',{value:true});
+ h.document.dispatchEvent(event);old.onend();assert.equal(h.spoken.length,1);
+ assert.match(h.panel.getElementById('status').textContent,/页面操作已停止/);
+});
+test('翻页无可靠更新时超时停止，不再盲点下一页',()=>{
+ const h=setup();let turns=0;h.document.querySelector('button').onclick=()=>turns++;
+ h.start();h.panel.getElementById('auto').checked=true;h.spoken[0].onend();h.spoken[1].onend();
+ for(let i=0;i<45;i++)h.tick();assert.equal(turns,1);assert.match(h.panel.getElementById('status').textContent,/翻页未得到可靠确认/);
 });
