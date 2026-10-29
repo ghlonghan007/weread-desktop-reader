@@ -1,6 +1,30 @@
 (function(root){
- function split(){throw new Error('not implemented');}
- class Playback {start(){throw new Error('not implemented');}}
+ 'use strict';
+ function split(text){
+  return (String(text).match(/[^。！？!?\n]+[。！？!?]+[”’」』"]*|[^。！？!?\n]+/gu)||[]).map(s=>s.trim()).filter(Boolean);
+ }
+ class Playback {
+  constructor(){this.generation=0;this.state='idle';this.index=0;this.sentences=[];this.pending=false;}
+  start(sentences){
+   if(!sentences.length)throw new Error('empty content');
+   this.generation++;this.sentences=sentences;this.index=0;this.pending=false;this.state='speaking';return this.generation;
+  }
+  stop(){this.generation++;this.state='idle';this.pending=false;}
+  pause(){if(this.state==='speaking')this.state='paused';}
+  resume(){
+   if(this.state!=='paused')return 'ignore';
+   this.state='speaking';
+   if(!this.pending)return 'resume';
+   this.pending=false;return this.advance();
+  }
+  end(token,index){
+   if(token!==this.generation||index!==this.index||!['speaking','paused'].includes(this.state)||this.pending)return 'ignore';
+   this.index++;
+   if(this.state==='paused'){this.pending=true;return 'hold';}
+   return this.advance();
+  }
+  advance(){if(this.index<this.sentences.length)return 'next';this.state='turning';return 'turn';}
+ }
  const api={split,Playback};
  if(typeof module!=='undefined')module.exports=api;else root.WeReadCore=api;
 })(globalThis);
