@@ -21,3 +21,31 @@ test('正文中出现提示词但并非独立提示不误判',()=>{
 test('多个可见正文容器不擅自合并',()=>{
  assert.equal(read('<div class="readerChapterContent">一。</div><div class="readerChapterContent">二。</div>').status,'ambiguous');
 });
+test('混合直接文字、段落和 div 保留全文及 DOM 顺序',()=>{
+ const r=read('<div class="readerChapterContent">开头。<p>中间一。</p><div>中间二。</div>结尾。</div>');
+ assert.equal(r.text,'开头。\n中间一。\n中间二。\n结尾。');
+});
+test('可见段落不读取隐藏后代文字',()=>{
+ const r=read('<div class="readerChapterContent"><p>正文。<span hidden>隐藏注释。</span>继续。</p></div>');
+ assert.equal(r.text,'正文。继续。');
+});
+test('嵌套分组只遍历一次，行内节点不增加段落',()=>{
+ const r=read('<div class="readerChapterContent"><section><p>第<em>一</em>段。</p><div><p>第二段。</p></div></section></div>');
+ assert.equal(r.text,'第一段。\n第二段。');
+});
+test('隐藏分组的后代及脚本不属于正文',()=>{
+ const r=read('<div class="readerChapterContent">开头。<div hidden><p>隐藏段落。</p></div><script>secret()</script><style>.foo{}</style><p>结尾。</p></div>');
+ assert.equal(r.text,'开头。\n结尾。');
+});
+test('显式换行保留分隔，空白不形成空段落',()=>{
+ const r=read('<div class="readerChapterContent">第一行。<br>第二行。<p>  第三行。 </p></div>');
+ assert.equal(r.text,'第一行。\n第二行。\n第三行。');
+});
+test('同一下一页按钮的包装器不造成歧义',()=>{
+ const r=read('<div class="readerChapterContent">正文。</div><div class="readerFooter_button"><button>下一页</button></div>');
+ assert.equal(r.nextFound,true);assert.equal(r.next.localName,'button');
+});
+test('多个独立下一页候选不擅自选择',()=>{
+ const r=read('<div class="readerChapterContent">正文。</div><button>下一页</button><a>下一页</a>');
+ assert.equal(r.nextFound,false);assert.equal(r.next,null);
+});
