@@ -25,6 +25,13 @@
   }
   advance(){if(this.index<this.sentences.length)return 'next';this.state='turning';return 'turn';}
  }
- const api={split,Playback};
+ function splitAudioText(text){
+  const parts=[];let current='';
+  for(const line of String(text).split(/\n+/u).map(x=>x.trim()).filter(Boolean))for(const sentence of line.match(/[^。！？!?]+[。！？!?]*|[。！？!?]+/gu)||[]){
+   for(let chars=[...sentence];chars.length;){const piece=chars.splice(0,600).join('');if([...current,...piece].length>600){parts.push(current);current='';}current+=piece;}
+  }
+  if(current)parts.push(current);return parts.filter(Boolean);
+ }
+ const api={split,splitAudioText,Playback};
  if(typeof module!=='undefined')module.exports=api;else root.WeReadCore=api;
 })(globalThis);

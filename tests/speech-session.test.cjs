@@ -4,16 +4,16 @@ const fs=require('node:fs/promises');const path=require('node:path');const os=re
 const {SpeechSession}=require('../desktop/speech-session.cjs');const {AudioCache}=require('../desktop/audio-cache.cjs');
 const url='https://weread.qq.com/web/reader/testbook';
 async function setup(t,{synthesize,readAhead}={}){
- const dir=await fs.mkdtemp(path.join(os.tmpdir(),'weread-session-test-'));t.after(()=>fs.rm(dir,{force:true,recursive:true}));
- const calls=[],played=[],statuses=[];
- const player={paused:false,pause(){this.paused=true;},resume(){this.paused=false;},stop(){this.finish?.();this.finish=null;},play(data){played.push(data.toString());return new Promise(resolve=>this.finish=resolve);}};
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'weread-session-test-'));
+ const calls=[],played=[],statuses=[];let notifyPlaying;const ready=new Promise(resolve=>notifyPlaying=resolve);
+ const player={paused:false,pause(){this.paused=true;},resume(){this.paused=false;},stop(){this.finish?.();this.finish=null;},play(data){played.push(data.toString());notifyPlaying();return new Promise(resolve=>this.finish=resolve);}};
  const service=new SpeechSession({cache:new AudioCache({dir}),settings:{public:()=>({engine:'302',hasKey:true,model:'doubao',voice:'test'}),getKey:()=> 'key'},player,status:s=>statuses.push(s),synthesize:synthesize|| (async request=>{calls.push(request.text);return Buffer.from(request.text);}),readAhead});
- t.after(()=>service.cancel());return {service,player,calls,played,statuses};
+ t.after(async()=>{service.cancel();await service.cache.tail;await fs.rm(dir,{force:true,recursive:true});});return {service,player,calls,played,statuses,ready};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 test('合成完成不等于播完，实际播放器结束后才返回',async(t)=>{
  const h=await setup(t);await h.service.begin({url,text:'第一页。',token:1});let done=false;
- const playing=h.service.speak({url,token:1,index:0,rate:1}).then(()=>done=true);await settle();await settle();
+ const playing=h.service.speak({url,token:1,index:0,rate:1}).then(()=>done=true);await h.ready;
  assert.equal(done,false);assert.deepEqual(h.played,['第一页。']);h.player.finish();await playing;assert.equal(done,true);
 });
 test('播放时依次准备2–6页，第4页仅新增7–10页，已合成页不重复付费',async(t)=>{
@@ -26,7 +26,7 @@ test('播放时依次准备2–6页，第4页仅新增7–10页，已合成页�
 test('暂停发生在合成期间，音频就绪仍保持暂停',async(t)=>{
  let release;const h=await setup(t,{synthesize:()=>new Promise(resolve=>release=()=>resolve(Buffer.from('sample')))});
  await h.service.begin({url,text:'测试。',token:1});const playing=h.service.speak({url,token:1,index:0,rate:1});await settle();h.service.pause();release();
- await settle();await settle();assert.equal(h.player.paused,true);h.service.resume();assert.equal(h.player.paused,false);h.player.finish();await playing;
+ await h.ready;assert.equal(h.player.paused,true);h.service.resume();assert.equal(h.player.paused,false);h.player.finish();await playing;
 });
 test('停止后旧生成结果不能播放；错误页token、越界段号和任意URL被拒绝',async(t)=>{
  let release;const h=await setup(t,{synthesize:()=>new Promise(resolve=>release=()=>resolve(Buffer.from('old')))});
@@ -38,6 +38,6 @@ test('停止后旧生成结果不能播放；错误页token、越界段号和任
 test('预取遇到权限边界只停止预取，当前页仍可播放',async(t)=>{
  const h=await setup(t,{readAhead:async function*(){throw new Error('需要登录或阅读权限');}});
  await h.service.begin({url,text:'当前页。',token:1});await h.service.waitForPrefetch();
- assert.ok(h.statuses.some(s=>s.includes('预取')));const playing=h.service.speak({url,token:1,index:0,rate:1});await settle();await settle();h.player.finish();await playing;
+ assert.ok(h.statuses.some(s=>s.includes('预取')));const playing=h.service.speak({url,token:1,index:0,rate:1});await h.ready;h.player.finish();await playing;
  assert.deepEqual(h.played,['当前页。']);
 });

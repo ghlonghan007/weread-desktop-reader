@@ -2,13 +2,7 @@
 const fs=require('node:fs/promises');const path=require('node:path');const {createHash,randomUUID}=require('node:crypto');
 const abortError=()=>new DOMException('已取消','AbortError');
 function cacheKey({book,text,model,voice}){return createHash('sha256').update(JSON.stringify(['302-v1-mp3',book,text,model,voice])).digest('hex');}
-function splitAudioText(text){
- const lines=String(text).split(/\n+/u).map(x=>x.trim()).filter(Boolean),parts=[];let current='';
- for(const line of lines)for(const sentence of line.match(/[^。！？!?]+[。！？!?]*|[。！？!?]+/gu)||[]){
-  for(let chars=[...sentence];chars.length;){const piece=chars.splice(0,600).join('');if([...current,...piece].length>600){parts.push(current);current='';}current+=piece;}
- }
- if(current)parts.push(current);return parts.filter(Boolean);
-}
+const {splitAudioText}=require('../extension/core.js');
 class RollingWindow{
  constructor(){this.page=0;this.last=0;}
  enter(page){
@@ -43,8 +37,9 @@ class AudioCache{
   job.then(()=>{if(this.jobs.get(key)===job)this.jobs.delete(key);},()=>{if(this.jobs.get(key)===job)this.jobs.delete(key);});return job;
  }
  async retain(keys){const keep=new Set(keys);for(const [key,entry] of this.entries)if(!keep.has(key)){this.entries.delete(key);await fs.rm(entry.file,{force:true});}}
+ cancelPending(){this.epoch++;this.controller.abort();this.controller=new AbortController();this.jobs.clear();}
  async clear(){
-  this.epoch++;this.controller.abort();this.controller=new AbortController();this.jobs.clear();this.entries.clear();
+  this.cancelPending();this.entries.clear();
   await fs.rm(this.dir,{recursive:true,force:true});await fs.mkdir(this.dir,{recursive:true,mode:0o700});
  }
 }
