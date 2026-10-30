@@ -60,3 +60,16 @@ test('非ASCII密钥在保存前拒绝，不替换已保存的有效密钥',asyn
  await assert.rejects(settings.save({engine:'302',apiKey:'误填的中文密钥',...config}),/格式/);
  assert.equal(settings.getKey(),'valid-test-key');
 });
+test('不支持的旧引擎配置不会丢失加密密钥，重新选择引擎时留空可保留',async(t)=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'weread-settings-test-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const secure={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s).map(x=>x^0x55),decryptString:b=>Buffer.from(b).map(x=>x^0x55).toString()};
+ const file=path.join(dir,'speech.json'),key='retained-test-key';
+ const original=JSON.stringify({engine:'breeze',...config,encryptedKey:secure.encryptString(key).toString('base64')});
+ await fs.writeFile(file,original);
+ const settings=new SpeechSettings({file,secure,env:{}});
+ assert.equal(settings.getKey(),key);assert.equal(settings.public().engine,'system');
+ assert.equal(await fs.readFile(file,'utf8'),original);
+ await settings.save({engine:'302',model:'gemini-3.8-flash-tts',voice:'Kore',apiKey:''});
+ assert.equal(new SpeechSettings({file,secure,env:{}}).getKey(),key);
+ assert.equal(settings.public().model,'gemini-3.8-flash-tts');
+});
