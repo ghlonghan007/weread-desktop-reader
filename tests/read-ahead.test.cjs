@@ -1,0 +1,35 @@
+'use strict';
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const {createReadAhead}=require('../desktop/read-ahead.cjs');
+const {AudioPlayer}=require('../desktop/audio-player.cjs');
+const url='https://weread.qq.com/web/reader/book';
+test('预取先确认当前页，再按序读到第6页，始终关闭后台视图',async()=>{
+ let current=1,closed=0;const result=[];
+ const read=createReadAhead({open:async()=>({}),inspect:async()=>({status:'ready',text:`正文${current}。`,url,nextFound:true}),advance:async()=>current++,close:()=>closed++,delay:async()=>{}});
+ for await(const page of read({page:1,last:6,url,text:'正文1。',signal:new AbortController().signal}))result.push(page.number);
+ assert.deepEqual(result,[2,3,4,5,6]);assert.equal(closed,1);assert.equal(current,6);
+});
+test('后台定位不同、权限变化、取消和不稳定翻页都停止，不重复点击',async()=>{
+ for(const mode of ['mismatch','blocked','cancel','stuck']){
+  let clicked=0,closed=0;const controller=new AbortController();
+  const read=createReadAhead({open:async()=>({}),inspect:async()=>({status:mode==='blocked'?'blocked':'ready',text:mode==='mismatch'?'其他页':'当前页',url,nextFound:true}),advance:async()=>{clicked++;if(mode==='cancel')controller.abort();},close:()=>closed++,delay:async()=>{}});
+  await assert.rejects(async()=>{for await(const page of read({page:1,last:6,url,text:'当前页',signal:controller.signal}))void page;});
+  assert.ok(clicked<=1);assert.equal(closed,1);
+ }
+});
+test('书籍末页正常结束，不点击不存在的下一页',async()=>{
+ let clicked=0;const read=createReadAhead({open:async()=>({}),inspect:async()=>({status:'ready',text:'末页',url,nextFound:false}),advance:async()=>clicked++,close:()=>{},delay:async()=>{}});
+ const pages=[];for await(const page of read({page:1,last:6,url,text:'末页'}))pages.push(page);assert.deepEqual(pages,[]);assert.equal(clicked,0);
+});
+test('仅实际结束事件解锁音频，旧回调及暂停不冒充完成',async()=>{
+ const sent=[],player=new AudioPlayer(command=>sent.push(command));let ended=false;
+ const playing=player.play(Buffer.from('audio'),{rate:1}).then(()=>ended=true);const id=sent[0].id;
+ player.pause();player.complete({id:'old',ok:true});await Promise.resolve();assert.equal(ended,false);
+ player.resume();player.complete({id,ok:true});await playing;assert.equal(ended,true);
+});
+test('停止取消当前音频；生成期间暂停状态随新音频下发',async()=>{
+ const sent=[],player=new AudioPlayer(command=>sent.push(command));player.pause();
+ const playing=player.play(Buffer.from('audio'),{rate:1});const rejected=assert.rejects(playing,{name:'AbortError'});
+ assert.equal(sent.at(-1).paused,true);player.stop();await rejected;
+ assert.equal(sent.at(-1).type,'stop');
+});
