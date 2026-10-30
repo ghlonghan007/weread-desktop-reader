@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('node:fs');const vm=require('node:vm');const {parseHTML}=require('linkedom');
-function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR}={}){
+function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR,nativeSpeech}={}){
  const {document,HTMLElement}=parseHTML(html||'<html><body><main class="readerChapterContent">第一句。第二句。</main><button class="readerFooter_button">下一页</button></body></html>');
  HTMLElement.prototype.getClientRects=()=>[{}];
  HTMLElement.prototype.getBoundingClientRect=()=>({x:0,y:0,width:800,height:600});
@@ -10,7 +10,7 @@ function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR}={})
  const synth={paused:false,getVoices:()=>[{lang:'zh-CN',name:'本地测试声',localService:true}],addEventListener(){},
   cancel(){},pause(){this.paused=true;},resume(){this.paused=false;},speak(u){spoken.push(u);}};
  const events={};
- const context={WeReadNativeOCR:nativeOCR,document,location:{origin,pathname:'/web/reader/test',href:'https://weread.qq.com/web/reader/test'},
+ const context={WeReadNativeOCR:nativeOCR,WeReadNativeSpeech:nativeSpeech,document,location:{origin,pathname:'/web/reader/test',href:'https://weread.qq.com/web/reader/test'},
   window:{speechSynthesis:synth,requestAnimationFrame:fn=>fn(),addEventListener(name,callback){events[name]=callback;}},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
   MutationObserver:class{observe(){} disconnect(){}},getComputedStyle:()=>({display:'block',visibility:'visible'}),
   Date:{now:()=>time},setTimeout:fn=>{timers.push(fn);return fn;},clearTimeout:fn=>{timers=timers.filter(x=>x!==fn);}};
@@ -82,4 +82,16 @@ test('OCR检查完成后手动翻页必须取消预览确认',async()=>{
  await h.click('inspect');h.panel.getElementById('confirmed').checked=true;
  const event=h.document.createEvent('Event');event.initEvent('click',true,true);Object.defineProperty(event,'isTrusted',{value:true});h.document.dispatchEvent(event);
  assert.equal(h.panel.getElementById('confirmed').checked,false);h.click('start');assert.equal(h.spoken.length,0);
+});
+test('302合成等待期间停止后，旧音频结果不推进朗读或翻页',async()=>{
+ const requests=[];let finish;
+ const h=setup({nativeSpeech:async request=>{requests.push(request);if(request.action==='status')return {ok:true,engine:'302',hasKey:true};if(request.action==='speak')return new Promise(resolve=>finish=resolve);return {ok:true};}});
+ await new Promise(resolve=>setImmediate(resolve));await h.click('inspect');h.panel.getElementById('confirmed').checked=true;h.click('start');
+ await new Promise(resolve=>setImmediate(resolve));assert.ok(requests.some(r=>r.action==='begin'));assert.ok(requests.some(r=>r.action==='speak'));assert.equal(h.spoken.length,0);
+ h.click('stop');finish({ok:true});await new Promise(resolve=>setImmediate(resolve));assert.equal(h.panel.getElementById('status').textContent,'已停止');
+});
+test('302错误展示给用户且不悄悄切换系统声音',async()=>{
+ const h=setup({nativeSpeech:async request=>request.action==='status'?{ok:true,engine:'302',hasKey:false}:{ok:false,error:'请填写 302 API Key。'}});
+ await new Promise(resolve=>setImmediate(resolve));await h.click('inspect');h.panel.getElementById('confirmed').checked=true;h.click('start');await new Promise(resolve=>setImmediate(resolve));
+ assert.match(h.panel.getElementById('status').textContent,/API Key/);assert.equal(h.spoken.length,0);
 });
