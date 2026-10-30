@@ -8,7 +8,8 @@ function validateConfig(config){
 function aborted(signal){if(signal?.aborted)throw new DOMException('已取消','AbortError');}
 async function synthesize302({text,apiKey,model,voice,signal,fetchImpl=fetch,maxBytes=8*1024*1024}){
  validateConfig({engine:'302',model,voice});
- if(typeof apiKey!=='string'||!apiKey||apiKey.length>512||/\s/u.test(apiKey))throw new Error('请先在语音设置中填写 302 API Key。');
+ if(typeof apiKey!=='string'||!apiKey)throw new Error('请先在语音设置中填写 302 API Key。');
+ if(!/^[\x21-\x7e]{1,512}$/.test(apiKey))throw new Error('API Key 格式无效，请粘贴完整密钥，勿包含中文或空格。');
  if(typeof text!=='string'||!text.trim()||[...text].length>600)throw new Error('待朗读文字为空或超过单段上限。');
  aborted(signal);
  const timeout=AbortSignal.timeout(120000),combined=signal?AbortSignal.any([signal,timeout]):timeout;
@@ -40,7 +41,7 @@ class SpeechSettings{
  async save(request){
   const config=validateConfig(request);let encrypted=this.encrypted;
   if(request.apiKey){
-   if(typeof request.apiKey!=='string'||request.apiKey.length>512||/\s/u.test(request.apiKey))throw new Error('API Key 格式无效。');
+   if(typeof request.apiKey!=='string'||!/^[\x21-\x7e]{1,512}$/.test(request.apiKey))throw new Error('API Key 格式无效，请粘贴完整密钥，勿包含中文或空格。');
    if(!this.secure.isEncryptionAvailable())throw new Error('本机安全加密不可用，不能保存密钥。可使用 WEREAD_302_API_KEY 环境变量。');
    encrypted=this.secure.encryptString(request.apiKey).toString('base64');
   }
