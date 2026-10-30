@@ -73,7 +73,12 @@ async function synthesizeGemini({text,apiKey,model,voice,signal,combined,timeout
 class SpeechSettings{
  constructor({file,secure,env=process.env}){
   this.file=file;this.secure=secure;this.env=env;this.config={...DEFAULTS};this.encrypted='';
-  try{const data=JSON.parse(fs.readFileSync(file,'utf8'));this.config=validateConfig(data);if(typeof data.encryptedKey==='string'&&data.encryptedKey.length<4096)this.encrypted=data.encryptedKey;}catch{}
+  try{
+   const data=JSON.parse(fs.readFileSync(file,'utf8'));
+   if(typeof data?.encryptedKey==='string'&&data.encryptedKey.length<4096)this.encrypted=data.encryptedKey;
+   // An unsupported engine must not discard a separately saved credential.
+   try{this.config=validateConfig(data);}catch{}
+  }catch{}
  }
  getKey(){
   if(this.encrypted&&this.secure.isEncryptionAvailable())try{return this.secure.decryptString(Buffer.from(this.encrypted,'base64'));}catch{}
