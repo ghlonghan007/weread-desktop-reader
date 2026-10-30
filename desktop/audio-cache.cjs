@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises');const path=require('node:path');const {createHash,randomUUID}=require('node:crypto');
 const abortError=()=>new DOMException('已取消','AbortError');
-function cacheKey({book,text,model,voice}){return createHash('sha256').update(JSON.stringify(['302-v1-mp3',book,text,model,voice])).digest('hex');}
+function cacheKey({book,text,model,voice}){return createHash('sha256').update(JSON.stringify(['302-v2-audio',book,text,model,voice])).digest('hex');}
 const {splitAudioText}=require('../extension/core.js');
 class RollingWindow{
  constructor(){this.page=0;this.last=0;}
@@ -26,7 +26,8 @@ class AudioCache{
    if(!Buffer.isBuffer(data)||!data.length)throw new Error('音频未完成。');
    const used=[...this.entries.values()].reduce((sum,item)=>sum+item.bytes,0);if(used+data.length>this.maxBytes)throw new Error('缓存空间已满，已暂停生成后续音频。');
    await fs.mkdir(this.dir,{recursive:true,mode:0o700});if(epoch!==this.epoch||signal.aborted)throw abortError();
-   const file=path.join(this.dir,key+'.mp3'),temp=file+'.'+randomUUID()+'.tmp';
+   const extension=data.subarray(0,4).toString()==='RIFF'&&data.subarray(8,12).toString()==='WAVE'?'.wav':'.mp3';
+   const file=path.join(this.dir,key+extension),temp=file+'.'+randomUUID()+'.tmp';
    try{
     await fs.writeFile(temp,data,{mode:0o600});if(epoch!==this.epoch||signal.aborted)throw abortError();
     await fs.rename(temp,file);if(epoch!==this.epoch||signal.aborted){await fs.rm(file,{force:true});throw abortError();}

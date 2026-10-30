@@ -4,7 +4,7 @@ function clear(){if(!current)return;const old=current;current=null;old.audio.one
 window.reader.onAudio(command=>{
  if(command.type==='stop'){clear();return;}
  if(command.type==='play'){
-  clear();const url=URL.createObjectURL(new Blob([command.audio],{type:'audio/mpeg'})),audio=new Audio(url),id=command.id;current={audio,id,url};
+  clear();const url=URL.createObjectURL(new Blob([command.audio],{type:command.mimeType==='audio/wav'?'audio/wav':'audio/mpeg'})),audio=new Audio(url),id=command.id;current={audio,id,url};
   const complete=ok=>{if(current?.id!==id)return;clear();window.reader.audioComplete({id,ok});};
   audio.playbackRate=command.rate;audio.preservesPitch=true;audio.onended=()=>complete(true);audio.onerror=()=>complete(false);
   if(!command.paused)void audio.play().catch(()=>complete(false));return;
