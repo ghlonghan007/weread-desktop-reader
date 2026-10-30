@@ -55,12 +55,13 @@
   return {...base,status:'ready',text,source:'ocr',hash:result.hash};
  }
  function native(request){return globalThis.WeReadNativeSpeech({...request,url:location.href});}
- function cancel(message){engine.stop();clearTimeout(turnTimer);synth?.cancel();if(cloud)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);}
+ function cancel(message,notifyNative=true){engine.stop();clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);}
  function loadSpeech(){
   if(!globalThis.WeReadNativeSpeech)return;
   speechReady=native({action:'status'}).then(result=>{cloud=result?.engine==='302';$('backend').textContent=cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
  }
  globalThis.WeReadSpeechSettingsChanged=()=>{invalidate('语音设置已变化，请重新检查正文。');loadSpeech();};
+ globalThis.WeReadSpeechStopped=()=>cancel('当前朗读已停止。',false);
  async function refresh(){
   cancel();page=null;const token=engine.generation;
   $('confirmed').checked=false;$('preview').value='';
@@ -111,7 +112,7 @@
   if(result==='turn')turn();
  }
  function turn(){
-  if(!$('auto').checked){cancel('本页朗读完成。');return;}
+  if(!$('auto').checked){cancel('本页朗读完成。',!cloud);return;}
   const now=read();
   if(!matches(page,now)||!now.next){cancel('无法确认页面或下一页按钮，请手动翻页并重新检查。');return;}
   const token=engine.generation,old=page;status('等待翻页完成…');now.next.click();
@@ -155,7 +156,7 @@
   cancel();startPage();
  };
  $('pause').onclick=()=>{if(engine.state==='speaking'){engine.pause();if(cloud)void native({action:'pause'}).catch(()=>{});else synth.pause();status('已暂停');}};
- $('resume').onclick=()=>{const r=engine.resume();if(r==='resume'){if(cloud)void native({action:'resume'}).catch(()=>{});else synth.resume();status('继续朗读');}else action(r);};
+ $('resume').onclick=()=>{const r=engine.resume();if(cloud&&r!=='ignore')void native({action:'resume'}).catch(()=>{});if(r==='resume'){if(!cloud)synth.resume();status('继续朗读');}else action(r);};
  $('stop').onclick=()=>cancel('已停止');
  $('sample').onclick=()=>{cancel();const token=engine.generation;if(cloud){status('302 正在生成试听音频…');void native({action:'sample',rate:Number($('rate').value)}).then(result=>{if(token===engine.generation)status(result.ok?'试听完成':result.error);}).catch(()=>{if(token===engine.generation)status('试听失败，请检查语音设置。');});}else utter('你好，这是微信读书朗读声音测试。',()=>status('试听完成'),token,engine.index);};
  $('rate').oninput=()=>{$('speed').textContent=Number($('rate').value).toFixed(1)+'×';};

@@ -10,3 +10,4 @@ work/
 browser-profile/
 sessions/
 desktop/reader-preload.cjs
+desktop/prefetch-preload.cjs

@@ -4,12 +4,13 @@ const path=require('node:path');const {pathToFileURL}=require('node:url');
 const {allowedURL,isBookURL}=require('./policy.cjs');
 const {cropRect,recognizePNG}=require('./ocr-service.cjs');
 const {createHash}=require('node:crypto');
+const {installSpeechHost}=require('./speech-host.cjs');
 const smoke=process.argv.includes('--smoke-test');
 if(smoke)app.setPath('userData',path.join(process.cwd(),'work/smoke-profile'));
 else app.setPath('userData',path.join(app.getPath('appData'),'WereadReaderPreview'));
 app.setName('微信读书朗读器 · 验证版');
 const shellPath=path.join(__dirname,'shell.html'),shellURL=pathToFileURL(shellPath).href;
-let win,view,ocrBusy=false;
+let win,view,speechHost,ocrBusy=false;
 function trusted(event){return win&&!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;}
 function status(text){if(win&&!win.isDestroyed())win.webContents.send('reader:status',text);}
 async function load(url){
@@ -56,7 +57,7 @@ async function createWindow(){
  ses.setPermissionCheckHandler(()=>false);
  ses.on('will-download',event=>event.preventDefault());
  win=new BrowserWindow({width:1280,height:900,minWidth:880,minHeight:650,title:'微信读书朗读器 · 验证版',backgroundColor:'#f5f7fa',
-  webPreferences:{preload:path.join(__dirname,'shell-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  webPreferences:{preload:path.join(__dirname,'shell-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,autoplayPolicy:'no-user-gesture-required'}});
  view=new WebContentsView({webPreferences:{session:ses,preload:path.join(__dirname,'reader-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false}});
  win.contentView.addChildView(view);
  function resize(){const [width,height]=win.getContentSize();view.setBounds({x:0,y:130,width,height:Math.max(0,height-130)});}
@@ -68,7 +69,8 @@ async function createWindow(){
  win.webContents.on('will-navigate',event=>event.preventDefault());
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  const ownedView=view;
- win.on('closed',()=>{if(!ownedView.webContents.isDestroyed())ownedView.webContents.close();win=null;view=null;});
+ speechHost=installSpeechHost({app,win,view,readerSession:ses,status});const ownedSpeech=speechHost;
+ win.on('closed',()=>{ownedSpeech.dispose();if(!ownedView.webContents.isDestroyed())ownedView.webContents.close();win=null;view=null;speechHost=null;});
  await win.loadFile(shellPath);
  if(smoke){
   await view.webContents.loadFile(path.join(__dirname,'welcome.html'));
@@ -82,7 +84,7 @@ async function createWindow(){
 app.whenReady().then(()=>{
  Menu.setApplicationMenu(Menu.buildFromTemplate([
   ...(process.platform==='darwin'?[{role:'appMenu'}]:[]),{role:'editMenu'},
-  {label:'阅读',submenu:[{label:'我的书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>view?.webContents.reload()}]},
+  {label:'阅读',submenu:[{label:'我的书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'语音设置 / 302',click:()=>speechHost?.openSettings()},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>view?.webContents.reload()}]},
   {role:'windowMenu'}
  ]));
  return createWindow();

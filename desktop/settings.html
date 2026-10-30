@@ -1,0 +1,9 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>语音设置</title><link rel="stylesheet" href="settings.css"></head><body>
+<main><h1>语音设置</h1><p>302 云端合成无需加载本地模型。待朗读文字会发往 302 及对应语音供应商，并按用量扣费；播放第 1 页时会准备后 5 页，读到第 4 页时再补至第 10 页。音频为 AI 生成。</p>
+<form id="settings"><label>朗读引擎<select id="engine"><option value="system">系统语音</option><option value="302">302 云端语音</option></select></label>
+<label>302 API Key<input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="输入新密钥；留空保留已保存密钥"></label><small id="key-state">正在读取设置…</small>
+<label>模型<input id="model" value="doubao" spellcheck="false" maxlength="150"></label>
+<label>音色 ID<input id="voice" value="zh_male_beijingxiaoye_emo_v2_mars_bigtts" spellcheck="false" maxlength="150"></label>
+<small>默认使用豆包中文男声。可按 302 音色列表填写其他模型和对应音色 ID。</small>
+<div class="actions"><button type="submit" class="primary">保存并应用</button><button id="sample" type="button">试听 302</button><button id="clear-cache" type="button">清理音频缓存</button><button id="clear-key" type="button">移除已保存密钥</button></div></form>
+<p id="status" role="status" aria-live="polite">密钥在本机加密保存，微信读书网页无法读取。</p></main><script src="settings.js"></script></body></html>

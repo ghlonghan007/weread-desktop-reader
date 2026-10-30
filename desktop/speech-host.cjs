@@ -1,0 +1,108 @@
+'use strict';
+const {BrowserWindow,ipcMain,safeStorage}=require('electron');const path=require('node:path');const fs=require('node:fs');
+const {pathToFileURL}=require('node:url');const {randomUUID,createHash}=require('node:crypto');
+const {SpeechSettings,synthesize302}=require('./cloud-speech.cjs');const {AudioCache}=require('./audio-cache.cjs');
+const {AudioPlayer}=require('./audio-player.cjs');const {SpeechSession}=require('./speech-session.cjs');const {createReadAhead}=require('./read-ahead.cjs');
+const {allowedURL,isBookURL}=require('./policy.cjs');const {cropRect,recognizePNG}=require('./ocr-service.cjs');const {reflow}=require('../extension/ocr-layout.js');
+const SAMPLE='你好，这是微信读书朗读器的三零二语音测试。后续页面会提前准备，音频在本机按段播放。';
+function installSpeechHost({app,win,view,readerSession,status}){
+ const shellURL=pathToFileURL(path.join(__dirname,'shell.html')).href,settingsURL=pathToFileURL(path.join(__dirname,'settings.html')).href;
+ const settings=new SpeechSettings({file:path.join(app.getPath('userData'),'speech-settings.json'),secure:safeStorage});
+ const cacheDir=path.join(app.getPath('temp'),'WereadReaderPreview-audio-'+randomUUID()),cache=new AudioCache({dir:cacheDir});
+ let settingsWindow=null,disposed=false;const backgroundWindows=new Set();
+ const player=new AudioPlayer(command=>{if(!win.isDestroyed())win.webContents.send('reader:audio',command);});
+ const trustedShell=event=>!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;
+ const trustedSettings=event=>settingsWindow&&!settingsWindow.isDestroyed()&&event.sender===settingsWindow.webContents&&event.senderFrame===settingsWindow.webContents.mainFrame&&event.senderFrame.url===settingsURL;
+ const trustedReader=(event,request)=>!view.webContents.isDestroyed()&&event.sender===view.webContents&&event.senderFrame===view.webContents.mainFrame&&isBookURL(event.senderFrame.url)&&request?.url===event.senderFrame.url;
+ const notify=()=>{if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-settings-changed');};
+ function cancelled(signal){if(signal?.aborted)throw new DOMException('已取消','AbortError');}
+ async function ask(worker,action,signal){
+  cancelled(signal);if(worker.isDestroyed())throw new Error('后台阅读视图已关闭。');
+  const nonce=randomUUID();return new Promise((resolve,reject)=>{
+   const timer=setTimeout(()=>finish(new Error('后台页面未就绪。')),6000);
+   function finish(error,result){clearTimeout(timer);ipcMain.removeListener('reader:prefetch-response',reply);signal?.removeEventListener('abort',cancel);worker.removeListener('closed',closed);error?reject(error):resolve(result);}
+   function cancel(){finish(new DOMException('已取消','AbortError'));}
+   function closed(){finish(new Error('后台阅读视图已关闭。'));}
+   function reply(event,payload){if(event.sender!==worker.webContents||event.senderFrame!==worker.webContents.mainFrame||payload?.nonce!==nonce)return;const result=payload.response;
+    if(!result||typeof result.url!=='string'||result.url!==worker.webContents.getURL()||!isBookURL(result.url)||typeof result.text!=='string'||result.text.length>50000){finish(new Error('后台页面响应无效。'));return;}finish(null,result);
+   }
+   ipcMain.on('reader:prefetch-response',reply);signal?.addEventListener('abort',cancel,{once:true});worker.once('closed',closed);worker.webContents.send('reader:prefetch-request',{nonce,action});
+  });
+ }
+ const readAhead=createReadAhead({
+  async open(url,signal){
+   cancelled(signal);const bounds=view.getBounds();
+   const worker=new BrowserWindow({show:false,width:bounds.width,height:bounds.height,useContentSize:true,webPreferences:{session:readerSession,preload:path.join(__dirname,'prefetch-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,offscreen:true}});
+   backgroundWindows.add(worker);worker.webContents.setZoomFactor(view.webContents.getZoomFactor());
+   worker.webContents.setWindowOpenHandler(()=>({action:'deny'}));worker.webContents.on('will-attach-webview',event=>event.preventDefault());
+   for(const name of ['will-navigate','will-redirect'])worker.webContents.on(name,(event,next)=>{if(!allowedURL(next))event.preventDefault();});
+   const stop=()=>{if(!worker.isDestroyed())worker.destroy();};signal?.addEventListener('abort',stop,{once:true});worker.once('closed',()=>{backgroundWindows.delete(worker);signal?.removeEventListener('abort',stop);});
+   try{await Promise.race([worker.loadURL(url),new Promise((_,reject)=>{const timer=setTimeout(()=>{stop();reject(new Error('后台页面加载超时。'));},25000);timer.unref();worker.once('closed',()=>clearTimeout(timer));worker.webContents.once('did-finish-load',()=>clearTimeout(timer));})]);cancelled(signal);return worker;}
+   catch{stop();cancelled(signal);throw new Error('后台书页加载失败，暂只缓存当前页。');}
+  },
+  async inspect(worker,signal){
+   const result=await ask(worker,'inspect',signal);cancelled(signal);
+   if(result.status==='blocked')return result;
+   if(['unsupported','loading'].includes(result.status)&&result.rect&&process.platform==='darwin'){
+    const [width,height]=worker.getContentSize(),rect=cropRect(result.rect,{width,height}),url=result.url;
+    const image=await worker.webContents.capturePage(rect,{stayHidden:true,stayAwake:true}),png=image.toPNG();
+    const binary=app.isPackaged?path.join(process.resourcesPath,'weread-ocr'):path.join(__dirname,'../work/native/weread-ocr');
+    const lines=await recognizePNG(binary,png);cancelled(signal);
+    if(worker.isDestroyed()||worker.webContents.getURL()!==url)throw new Error('后台页面已变化。');
+    const hash=createHash('sha256').update(png).digest('hex'),check=await worker.webContents.capturePage(rect,{stayHidden:true,stayAwake:true});
+    if(createHash('sha256').update(check.toPNG()).digest('hex')!==hash)return {...result,status:'loading'};
+    const text=reflow(lines);
+    if(text&&!/^第[零〇一二三四五六七八九十百千万两0-9]+[章节回卷部篇集]$/u.test(text))return {...result,status:'ready',text,hash};
+   }
+   return result;
+  },
+  advance:(worker,signal)=>ask(worker,'next',signal),
+  close:worker=>{if(!worker.isDestroyed())worker.destroy();}
+ });
+ const service=new SpeechSession({cache,settings,player,readAhead,status});
+ async function sample(){
+  if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,model:config.model,voice:config.voice};
+  await cache.ensure(identity,signal=>synthesize302({...identity,apiKey:settings.getKey(),signal}));
+  await player.play(await cache.read(identity),{rate:1});
+ }
+ function openSettings(){
+  if(settingsWindow&&!settingsWindow.isDestroyed()){settingsWindow.show();settingsWindow.focus();return;}
+  settingsWindow=new BrowserWindow({parent:win,width:680,height:740,minWidth:540,minHeight:640,title:'语音设置',backgroundColor:'#f5f7fa',webPreferences:{preload:path.join(__dirname,'settings-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  settingsWindow.webContents.on('will-navigate',event=>event.preventDefault());settingsWindow.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  settingsWindow.on('closed',()=>settingsWindow=null);void settingsWindow.loadFile(path.join(__dirname,'settings.html'));
+ }
+ ipcMain.handle('reader:open-speech-settings',event=>{if(!trustedShell(event))return false;openSettings();return true;});
+ ipcMain.handle('reader:speech-settings',async(event,request)=>{
+  if(!trustedSettings(event)||!request||typeof request.action!=='string')return {ok:false,error:'语音设置请求无效。'};
+  try{
+   if(request.action==='get')return {ok:true,...settings.public()};
+   if(request.action==='save'){await settings.save(request);service.cancel();await cache.clear();notify();return {ok:true,...settings.public()};}
+   if(request.action==='clear-key'){await settings.clearKey();service.cancel();await cache.clear();notify();return {ok:true,...settings.public()};}
+   if(request.action==='clear-cache'){service.cancel();await cache.clear();notify();return {ok:true};}
+   if(request.action==='sample'){await sample();return {ok:true};}
+   return {ok:false,error:'不支持的语音设置操作。'};
+  }catch(error){return {ok:false,error:error.name==='AbortError'?'试听已停止。':error.message};}
+ });
+ ipcMain.handle('reader:speech',async(event,request)=>{
+  if(!trustedReader(event,request))return {ok:false,error:'当前页面不能使用朗读服务。'};
+  try{
+   switch(request.action){
+    case 'status':return {ok:true,...settings.public()};
+    case 'begin':return {ok:true,...await service.begin(request)};
+    case 'speak':await service.speak(request);return {ok:true};
+    case 'pause':service.pause();return {ok:true};
+    case 'resume':service.resume();return {ok:true};
+    case 'cancel':service.cancel();return {ok:true};
+    case 'sample':await sample();return {ok:true};
+    default:return {ok:false,error:'不支持的朗读操作。'};
+   }
+  }catch(error){return {ok:false,error:error.name==='AbortError'?'朗读已停止。':error.message};}
+ });
+ const audioComplete=(event,result)=>{if(trustedShell(event))player.complete(result);};ipcMain.on('reader:audio-complete',audioComplete);
+ const stopOnNavigation=(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace)service.cancel();};view.webContents.on('did-start-navigation',stopOnNavigation);
+ function clean(){service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
+ app.on('will-quit',clean);
+ function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech'])ipcMain.removeHandler(channel);}
+ return {openSettings,dispose};
+}
+module.exports={installSpeechHost};

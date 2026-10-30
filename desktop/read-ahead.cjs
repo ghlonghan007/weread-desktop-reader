@@ -1,0 +1,38 @@
+'use strict';
+const {isBookURL}=require('./policy.cjs');
+const abort=signal=>{if(signal?.aborted)throw new DOMException('已取消','AbortError');};
+const normalized=text=>text.replace(/\s+/gu,'');
+function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise((resolve,reject)=>{
+ const timer=setTimeout(done,300);function done(){signal?.removeEventListener('abort',cancel);resolve();}function cancel(){clearTimeout(timer);signal?.removeEventListener('abort',cancel);reject(new DOMException('已取消','AbortError'));}signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
+})}){
+ return async function*({page,last,url,text,signal}){
+  if(!isBookURL(url)||!Number.isSafeInteger(page)||!Number.isSafeInteger(last)||last<=page||last-page>6)throw new Error('后台缓存窗口无效。');
+  let worker;const book=new URL(url).pathname;
+  try{
+   abort(signal);worker=await open(url,signal);
+   async function stable(old){
+    let previous='',same=0;
+    for(let attempt=0;attempt<40;attempt++){
+     abort(signal);const state=await inspect(worker,signal);abort(signal);
+     if(state.status==='blocked')throw new Error('需要登录、验证或阅读权限。');
+     if(!isBookURL(state.url)||new URL(state.url).pathname!==book)throw new Error('后台已离开当前书籍位置。');
+     if(state.status==='ready'&&typeof state.text==='string'&&state.text.trim()){
+      const key=state.hash||state.url+'|'+state.text;
+      same=key===previous?same+1:0;previous=key;
+      if(same>=2&&(!old||normalized(state.text)!==normalized(old)))return state;
+     }
+     await delay(signal);
+    }
+    throw new Error('未识别到稳定的新书页，请手动翻页。');
+   }
+   let current=await stable();
+   if(normalized(current.text)!==normalized(text))throw new Error('后台定位与当前页不一致，暂只缓存当前页。');
+   for(let number=page+1;number<=last;number++){
+    abort(signal);if(!current.nextFound)return;
+    await advance(worker,signal);const next=await stable(current.text);current=next;
+    yield {number,text:next.text,url:next.url};
+   }
+  }finally{if(worker)await close(worker);}
+ };
+}
+module.exports={createReadAhead};
