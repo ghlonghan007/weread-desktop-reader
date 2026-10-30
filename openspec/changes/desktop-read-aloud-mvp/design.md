@@ -83,3 +83,11 @@ idle → extracting → speaking → turning → extracting；另有 paused、bl
 新增导航策略的单元测试、面板的 VM 集成测试，以及只加载本地 HTML 的启动检查。真实页面/UI/语音/最小化验证均保留待办。框架收敛仍以登录后的真实证据为准。详见 docs/desktop-guide.md。
 
 API 依据：https://www.electronjs.org/docs/latest/api/web-contents-view 与 https://www.electronjs.org/docs/latest/tutorial/security 。
+
+## 0.0.2 图像正文修复（2026-10-30）
+
+真实书页图像不提供 DOM 正文，旧探针误报章节与导航。增加 macOS Apple Vision 原生 helper，经 stdin/stdout 内存管道收发 PNG 与文本框；远程隔离 preload 只具有截取当前官方书页矩形的受限 OCR IPC。主进程校验 sender、mainFrame、URL、裁剪边界与单任务互斥，并限制 helper 的时间及输出大小。
+
+截图完成立即恢复面板；OCR 完成再次捕获同一区域比对指纹，拒绝过期结果。双栏布局依据 normalized bbox 和 gutter 排序，不将两栏按行交错。helper 通过 extraResource 放入 Resources，避免从 asar 内执行。源码构建需 Xcode Command Line Tools；发行包包含已编译 helper。
+
+原生应用 UI 已验证目标试读页面 443/511 字识别和本页语音进度推进，账号权限及自动跨章/后台保持待办。

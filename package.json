@@ -1,17 +1,18 @@
 {
   "name": "weread-desktop-reader",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "test:coverage": "node --experimental-test-coverage --test-coverage-include=\"extension/core.js\" --test-coverage-include=\"extension/adapter.js\" --test-coverage-include=\"desktop/policy.cjs\" --test tests/*.test.cjs",
-    "check": "node --check extension/core.js && node --check extension/adapter.js && node --check extension/probe.js && node --check desktop/main.cjs && node --check desktop/policy.cjs && node --check desktop/shell-preload.cjs && node --check desktop/shell.js && node --check desktop/reader-preload.cjs && node --check scripts/build-preload.cjs && node --check scripts/package.cjs",
-    "build": "node scripts/build-preload.cjs",
+    "test:coverage": "node --experimental-test-coverage --test-coverage-include=\"extension/core.js\" --test-coverage-include=\"extension/adapter.js\" --test-coverage-include=\"desktop/policy.cjs\" --test-coverage-include=\"extension/ocr-layout.js\" --test-coverage-include=\"desktop/ocr-service.cjs\" --test tests/*.test.cjs",
+    "check": "node --check extension/core.js && node --check extension/adapter.js && node --check extension/probe.js && node --check desktop/main.cjs && node --check desktop/policy.cjs && node --check desktop/shell-preload.cjs && node --check desktop/shell.js && node --check desktop/reader-preload.cjs && node --check scripts/build-preload.cjs && node --check scripts/package.cjs && node --check desktop/ocr-service.cjs && node --check extension/ocr-layout.js",
+    "build": "node scripts/build-native.cjs && node scripts/build-preload.cjs",
     "start": "npm run build && electron .",
     "smoke:desktop": "npm run build && electron . --smoke-test",
     "package": "npm run build && node scripts/package.cjs",
     "pretest": "npm run build",
-    "pretest:coverage": "npm run build"
+    "pretest:coverage": "npm run build",
+    "test:ocr": "npm run build && node --test tests/native-ocr.test.cjs"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",

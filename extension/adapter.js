@@ -1,12 +1,17 @@
 (function(root){
  'use strict';
- function contentText(root,visible){
+ const navigationLabel=/^(上一页|下一页|上一章|下一章|目录)$/u;
+ const chapterLabel=/^第[零〇一二三四五六七八九十百千万两0-9０-９]+[章节回卷部篇集]$/u;
+ function contentText(root,visible,bodyOnly=false){
   const parts=[];
   const blocks=new Set(['P','DIV','SECTION','ARTICLE','H1','H2','H3','H4','H5','H6','LI','BLOCKQUOTE','PRE']);
-  const ignored=new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE']);
+  const ignored=new Set(['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','BUTTON','NAV','INPUT','SELECT','TEXTAREA']);
   function visit(node){
    if(node.nodeType===3){parts.push(node.nodeValue.replace(/\s+/gu,' '));return;}
    if(node.nodeType!==1||!visible(node)||ignored.has(node.tagName))return;
+   if(node.getAttribute('role')==='button'||node.classList.contains('readerFooter_button'))return;
+   if(node.tagName==='A'&&navigationLabel.test(node.textContent.trim()))return;
+   if(bodyOnly&&(/^H[1-6]$/u.test(node.tagName)||node.getAttribute('role')==='heading'||node.classList.contains('readerChapterTitle')))return;
    if(node.tagName==='BR'){parts.push('\n');return;}
    const block=blocks.has(node.tagName);
    if(block)parts.push('\n');
@@ -28,10 +33,15 @@
   if(roots.length>1)return {...result,status:'ambiguous'};
   if(roots.length===1){
    const el=roots[0];
+   result.root=el;
    const text=contentText(el,visible);
-   if(text)return {...result,status:'ready',text,root:el};
+   // Heading or bare chapter/page labels do not establish readable DOM body.
+   // Structural evidence preserves short poems without a character-count cutoff.
+   const body=contentText(el,visible,true);
+   const hasBody=body.split('\n').some(line=>line&&!chapterLabel.test(line)&&!navigationLabel.test(line));
+   if(text&&hasBody)return {...result,status:'ready',text};
   }
-  if(all('canvas').length)return {...result,status:'unsupported'};
+  if(all('canvas,img').length)return {...result,status:'unsupported'};
   return result;
  }
  const api={inspect};if(typeof module!=='undefined')module.exports=api;else root.WeReadAdapter=api;

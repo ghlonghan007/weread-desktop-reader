@@ -9,6 +9,6 @@ if(fs.existsSync(path.join(zipDir,file))){
  if(actual!==require('electron/checksums.json')[file])throw new Error('Electron archive checksum mismatch');
 }
 
-packager({dir:path.join(__dirname,'..'),out:path.join(__dirname,'../dist'),name:'WereadReaderPreview',appBundleId:'local.weread.reader.preview',platform:process.platform,arch:process.arch,overwrite:true,prune:true,
+packager({dir:path.join(__dirname,'..'),out:path.join(__dirname,'../dist'),name:'WereadReaderPreview',appBundleId:'local.weread.reader.preview',platform:process.platform,arch:process.arch,overwrite:true,prune:true,extraResource:process.platform==='darwin'?[path.join(__dirname,'../work/native/weread-ocr')]:[],
  ignore:[/^\/\.git($|\/)/,/^\/\.codex($|\/)/,/^\/work($|\/)/,/^\/tests($|\/)/,/^\/docs($|\/)/,/^\/openspec($|\/)/,/^\/dist($|\/)/],
  electronZipDir:fs.existsSync(path.join(zipDir,file))?zipDir:undefined,osxSign:false}).then(paths=>console.log('Local desktop bundle created:',paths.join(', '))).catch(error=>{console.error(error.message);process.exitCode=1;});

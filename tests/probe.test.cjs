@@ -1,21 +1,22 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('node:fs');const vm=require('node:vm');const {parseHTML}=require('linkedom');
-function setup({preload=false,origin='https://weread.qq.com'}={}){
- const {document,HTMLElement}=parseHTML('<html><body><main class="readerChapterContent">第一句。第二句。</main><button class="readerFooter_button">下一页</button></body></html>');
+function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR}={}){
+ const {document,HTMLElement}=parseHTML(html||'<html><body><main class="readerChapterContent">第一句。第二句。</main><button class="readerFooter_button">下一页</button></body></html>');
  HTMLElement.prototype.getClientRects=()=>[{}];
+ HTMLElement.prototype.getBoundingClientRect=()=>({x:0,y:0,width:800,height:600});
  let panel;const create=document.createElement.bind(document);
  document.createElement=(...args)=>{const el=create(...args);if(args[0]==='div'){const attach=el.attachShadow.bind(el);el.attachShadow=(o)=>panel=attach(o);}return el;};
  let time=0,timers=[];const spoken=[];
  const synth={paused:false,getVoices:()=>[{lang:'zh-CN',name:'本地测试声',localService:true}],addEventListener(){},
   cancel(){},pause(){this.paused=true;},resume(){this.paused=false;},speak(u){spoken.push(u);}};
  const events={};
- const context={document,location:{origin,pathname:'/web/reader/test',href:'https://weread.qq.com/web/reader/test'},
-  window:{speechSynthesis:synth,addEventListener(name,callback){events[name]=callback;}},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
+ const context={WeReadNativeOCR:nativeOCR,document,location:{origin,pathname:'/web/reader/test',href:'https://weread.qq.com/web/reader/test'},
+  window:{speechSynthesis:synth,requestAnimationFrame:fn=>fn(),addEventListener(name,callback){events[name]=callback;}},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
   MutationObserver:class{observe(){} disconnect(){}},getComputedStyle:()=>({display:'block',visibility:'visible'}),
   Date:{now:()=>time},setTimeout:fn=>{timers.push(fn);return fn;},clearTimeout:fn=>{timers=timers.filter(x=>x!==fn);}};
  vm.createContext(context);
  if(preload){vm.runInContext(fs.readFileSync('desktop/reader-preload.cjs','utf8'),context);events.DOMContentLoaded?.();}
- else for(const file of ['core','adapter','probe'])vm.runInContext(fs.readFileSync(`extension/${file}.js`,'utf8'),context);
+ else for(const file of ['core','adapter','ocr-layout','probe'])vm.runInContext(fs.readFileSync(`extension/${file}.js`,'utf8'),context);
  // The DOM shim does not implement select value auto-selection.
  if(panel)Object.defineProperty(panel.getElementById('voice'),'value',{value:'0',writable:true});
  const click=id=>panel.getElementById(id).onclick();
@@ -59,4 +60,26 @@ test('翻页无可靠更新时超时停止，不再盲点下一页',()=>{
  const h=setup();let turns=0;h.document.querySelector('button').onclick=()=>turns++;
  h.start();h.panel.getElementById('auto').checked=true;h.spoken[0].onend();h.spoken[1].onend();
  for(let i=0;i<45;i++)h.tick();assert.equal(turns,1);assert.match(h.panel.getElementById('status').textContent,/翻页未得到可靠确认/);
+});
+
+test('图像正文可走本机OCR并使用识别结果朗读',async()=>{
+ const h=setup({html:'<html><body><main class="readerChapterContent"><h2>第二章</h2><canvas></canvas><button>下一页</button></main></body></html>',nativeOCR:async()=>({ok:true,hash:'page1',lines:[{text:'这是识别后的正文。',x:.1,y:.8,width:.7,height:.05}]})});
+ await h.click('inspect');assert.match(h.panel.getElementById('preview').value,/识别后的正文/);
+ h.panel.getElementById('confirmed').checked=true;h.click('start');assert.equal(h.spoken[0].text,'这是识别后的正文。');
+});
+test('OCR识别期间停止后不得覆盖结果',async()=>{
+ let complete;const h=setup({html:'<html><body><main class="readerChapterContent"><canvas></canvas></main></body></html>',nativeOCR:()=>new Promise(resolve=>complete=resolve)});
+ const pending=h.click('inspect');await Promise.resolve();await Promise.resolve();h.click('stop');
+ complete({ok:true,hash:'old',lines:[{text:'旧的正文。',x:.1,y:.8,width:.5,height:.05}]});await pending;
+ assert.equal(h.panel.getElementById('preview').value,'');assert.equal(h.panel.getElementById('status').textContent,'已停止');
+});
+test('同URL同DOM但截图像素变化时丢弃旧OCR结果',async()=>{
+ const h=setup({html:'<html><body><main class="readerChapterContent"><canvas></canvas></main></body></html>',nativeOCR:async request=>request.verify?{ok:true,hash:'new'}:{ok:true,hash:'old',lines:[{text:'旧正文。',x:.1,y:.8,width:.5,height:.05}]}});
+ await h.click('inspect');assert.equal(h.panel.getElementById('preview').value,'');assert.match(h.panel.getElementById('status').textContent,/画面已变化/);
+});
+test('OCR检查完成后手动翻页必须取消预览确认',async()=>{
+ const h=setup({html:'<html><body><main class="readerChapterContent"><canvas></canvas></main></body></html>',nativeOCR:async()=>({ok:true,hash:'page',lines:[{text:'正文。',x:.1,y:.8,width:.5,height:.05}]})});
+ await h.click('inspect');h.panel.getElementById('confirmed').checked=true;
+ const event=h.document.createEvent('Event');event.initEvent('click',true,true);Object.defineProperty(event,'isTrusted',{value:true});h.document.dispatchEvent(event);
+ assert.equal(h.panel.getElementById('confirmed').checked,false);h.click('start');assert.equal(h.spoken.length,0);
 });

@@ -2,12 +2,14 @@
 const {app,BrowserWindow,WebContentsView,session,ipcMain,Menu}=require('electron');
 const path=require('node:path');const {pathToFileURL}=require('node:url');
 const {allowedURL,isBookURL}=require('./policy.cjs');
+const {cropRect,recognizePNG}=require('./ocr-service.cjs');
+const {createHash}=require('node:crypto');
 const smoke=process.argv.includes('--smoke-test');
 if(smoke)app.setPath('userData',path.join(process.cwd(),'work/smoke-profile'));
 else app.setPath('userData',path.join(app.getPath('appData'),'WereadReaderPreview'));
 app.setName('微信读书朗读器 · 验证版');
 const shellPath=path.join(__dirname,'shell.html'),shellURL=pathToFileURL(shellPath).href;
-let win,view;
+let win,view,ocrBusy=false;
 function trusted(event){return win&&!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;}
 function status(text){if(win&&!win.isDestroyed())win.webContents.send('reader:status',text);}
 async function load(url){
@@ -15,6 +17,26 @@ async function load(url){
  try{await view.webContents.loadURL(url);status('在官方页面扫码登录，打开书后使用右下角朗读面板。');return true;}
  catch{status('官方页面加载失败。请检查网络后点击刷新。');return false;}
 }
+ipcMain.handle('reader:ocr',async(event,request)=>{
+ if(process.platform!=='darwin')return {ok:false,error:'本机 OCR 暂只支持 Mac 版。'};
+ if(ocrBusy)return {ok:false,error:'正在识别，请稍候重试。'};
+ const contents=view?.webContents;
+ if(!contents||contents.isDestroyed()||event.sender!==contents||event.senderFrame!==contents.mainFrame||!isBookURL(event.senderFrame.url)||request?.url!==event.senderFrame.url)return {ok:false,error:'当前页面不支持识别。'};
+ const url=event.senderFrame.url;
+ try{
+  const rect=cropRect(request.rect,view.getBounds());ocrBusy=true;
+  const image=await contents.capturePage(rect);
+  if(!contents.isDestroyed())contents.send('reader:ocr-captured');
+  if(contents.isDestroyed()||contents.getURL()!==url)return {ok:false,error:'页面已变化，请重新检查。'};
+  const png=image.toPNG(),hash=createHash('sha256').update(png).digest('hex');
+  if(request.verify===true)return {ok:true,hash};
+  const binary=app.isPackaged?path.join(process.resourcesPath,'weread-ocr'):path.join(__dirname,'../work/native/weread-ocr');
+  const lines=await recognizePNG(binary,png);
+  if(contents.isDestroyed()||contents.getURL()!==url)return {ok:false,error:'页面已变化，请重新检查。'};
+  return {ok:true,lines,hash};
+ }catch{return {ok:false,error:'本机识别未完成，请刷新书页后重试。'};}
+ finally{ocrBusy=false;}
+});
 ipcMain.handle('reader:open-book',async(event,url)=>{
  if(!trusted(event)||!isBookURL(url))return {ok:false,error:'请输入有效的微信读书书页 HTTPS 链接。'};
  return {ok:await load(url)};

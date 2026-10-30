@@ -13,3 +13,18 @@
 #### Scenario: No reliable text
 - **WHEN** 页面显示内容但无法可靠提取文本
 - **THEN** 系统显示明确原因并停止自动续读，不将该页当作已读完。
+
+### Requirement: Local OCR fallback on macOS
+Mac 桌面版 SHALL 在图像正文无可信 DOM 文字时，对当前可见书页进行本机 OCR 并展示预览，不上传或保存截图。
+
+#### Scenario: Canvas or image based book page
+- **WHEN** 唯一正文容器包含图像且仅有标题或导航文字
+- **THEN** 系统排除标题导航误判，识别当前可见书页，按左栏到右栏的顺序展示预览并等待用户确认。
+
+#### Scenario: Pixels change during recognition
+- **WHEN** OCR 完成后的同区域截图指纹与识别输入不同
+- **THEN** 系统丢弃旧结果并提示重新检查。
+
+#### Scenario: Manual navigation after recognition
+- **WHEN** 用户在 OCR 预览就绪后手动翻页、滚动或调整窗口
+- **THEN** 系统清除旧预览确认，重新检查前不能播放旧页文字。

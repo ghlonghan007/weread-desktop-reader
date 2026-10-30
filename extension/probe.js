@@ -6,7 +6,7 @@
  const ui=host.attachShadow({mode:'closed'});
  ui.innerHTML=`<style>
  :host{all:initial}section{font:14px/1.6 system-ui;color:#17263a;background:#fff;border:1px solid #ccd8e4;border-radius:16px;box-shadow:0 12px 48px #0003;width:320px;padding:18px;max-height:80vh;overflow:auto}h2{margin:0;font-size:18px}small{color:#5a6c80}button,select,input{font:inherit}button{border:1px solid #bbcbd9;border-radius:8px;background:#f4f8fc;padding:6px 10px;cursor:pointer;margin:4px 2px}button:focus-visible{outline:2px solid #176dc2}textarea{box-sizing:border-box;width:100%;height:100px;font:13px/1.5 system-ui}select{max-width:100%}label{display:block;margin:8px 0}output{display:block;color:#275c80;white-space:pre-wrap}details{margin-top:8px}</style>
- <section aria-label="朗读验证面板"><h2>微信读书 · 朗读验证</h2><small>先检查正文，再试听。桌面版可行性探针。</small>
+ <section aria-label="朗读验证面板"><h2>微信读书 · 朗读验证</h2><small>先检查正文，再试听。图像正文会自动尝试本机 OCR。</small>
  <div><button id="inspect">检查本页</button><button id="sample">试听声音</button></div>
  <output id="status" aria-live="polite">等待检查</output>
  <label>中文声音<select id="voice" aria-label="中文声音"></select></label>
@@ -24,12 +24,49 @@
   if(el.closest('#weread-narration-probe,[hidden],[aria-hidden="true"]'))return false;
   const css=getComputedStyle(el);return css.display!=='none'&&css.visibility!=='hidden'&&el.getClientRects().length>0;
  };
- const read=()=>({...WeReadAdapter.inspect(document,visible),url:location.href});
+ const read=()=>{
+  const base=WeReadAdapter.inspect(document,visible),el=base.root;
+  const graphics=el?[...el.querySelectorAll('canvas,img')].map(node=>{const b=node.getBoundingClientRect();return [node.getAttribute('src'),node.width,node.height,Math.round(b.x),Math.round(b.y)].join(':');}).join('|'):'';
+  return {...base,url:location.href,key:[location.href,el?.textContent,el?.getAttribute('style'),graphics,window.scrollX||0,window.scrollY||0].join('|')};
+ };
  const same=(a,b)=>a&&b&&a.url===b.url&&a.text===b.text&&a.status===b.status;
+ const matches=(old,now)=>old?.source==='ocr'?old.key===now.key&&now.status!=='blocked':same(old,now);
+ function invalidate(message){cancel(message);page=null;$('confirmed').checked=false;}
+ async function captureNative(base,token,verify=false){
+  const oldVisibility=host.style.visibility;
+  try{
+   host.style.visibility='hidden';
+   await new Promise(resolve=>{const timer=setTimeout(resolve,150);window.requestAnimationFrame?.(()=>window.requestAnimationFrame(()=>{clearTimeout(timer);resolve();}));});
+   if(token!==engine.generation)return null;
+   const box=base.root.getBoundingClientRect();
+   return await globalThis.WeReadNativeOCR({url:base.url,verify,rect:{x:box.x,y:box.y,width:box.width,height:box.height}});
+  }finally{host.style.visibility=oldVisibility;}
+ }
+ async function recognize(base,token){
+  if(!globalThis.WeReadNativeOCR||!base.root)return null;
+  const result=await captureNative(base,token);
+  if(token!==engine.generation||read().key!==base.key)return null;
+  if(!result?.ok)throw new Error(result?.error||'本机 OCR 未完成');
+  const check=await captureNative(base,token,true);
+  if(token!==engine.generation||read().key!==base.key)return null;
+  if(!check?.ok||check.hash!==result.hash)throw new Error('书页画面已变化，请等页面稳定后重新检查。');
+  const text=WeReadOCRLayout.reflow(result.lines);
+  if(!text||/^第[零〇一二三四五六七八九十百千万两0-9]+[章节回卷部篇集]$/u.test(text))throw new Error('没有识别到正文，请确认书页已加载且正文在窗口内。');
+  return {...base,status:'ready',text,source:'ocr',hash:result.hash};
+ }
  function cancel(message){engine.stop();clearTimeout(turnTimer);synth?.cancel();active=null;if(message)status(message);}
- function refresh(){
-  cancel();page=read();$('confirmed').checked=false;$('preview').value=page.text;
-  const labels={ready:'找到候选正文',blocked:'页面要求登录、验证或阅读权限',unsupported:'Canvas 页面未找到可靠文字，需要进一步适配',ambiguous:'多个正文区域，暂不自动选择',loading:'尚未定位正文；可能仍在加载或页面结构不支持'};
+ async function refresh(){
+  cancel();page=null;const token=engine.generation;
+  $('confirmed').checked=false;$('preview').value='';
+  let next=read();
+  if(['unsupported','loading'].includes(next.status)&&globalThis.WeReadNativeOCR&&next.root){
+   engine.state='extracting';status('正在使用 Mac 本机 OCR 识别当前书页…');
+   try{next=await recognize(next,token);if(!next){if(token===engine.generation)status('识别期间页面发生变化，请重新检查。');return;}}
+   catch(error){if(token===engine.generation)status(error.message);return;}
+  }
+  if(token!==engine.generation)return;
+  engine.state='idle';page=next;$('preview').value=page.text;
+  const labels={ready:page.source==='ocr'?'本机 OCR 已识别正文，请核对预览':'找到候选正文',blocked:'页面要求登录、验证或阅读权限',unsupported:'正文以图像绘制；请使用带本机 OCR 的新版 Mac 桌面包',ambiguous:'多个正文区域，暂不自动选择',loading:'尚未定位正文；请等书页加载后再检查'};
   status(`${labels[page.status]}\n正文 ${page.text.length} 字；下一页按钮：${page.nextFound?'找到候选':'未确认'}；中文声音 ${voices.length} 个`);
  }
  function loadVoices(){
@@ -46,7 +83,7 @@
  }
  function speak(){
   const token=engine.generation,index=engine.index;
-  if(!same(page,read())){cancel('页面已变化，请重新检查正文。');return;}
+  if(!matches(page,read())){invalidate('页面已变化，请重新检查正文。');return;}
   status(`朗读 ${index+1}/${engine.sentences.length}`);
   utter(engine.sentences[index],()=>action(engine.end(token,index)),token,index);
  }
@@ -57,8 +94,9 @@
  function turn(){
   if(!$('auto').checked){cancel('本页朗读完成。');return;}
   const now=read();
-  if(!same(page,now)||!now.next){cancel('无法确认页面或下一页按钮，请手动翻页并重新检查。');return;}
+  if(!matches(page,now)||!now.next){cancel('无法确认页面或下一页按钮，请手动翻页并重新检查。');return;}
   const token=engine.generation,old=page;status('等待翻页完成…');now.next.click();
+  if(old.source==='ocr'){void waitOCR(old,token);return;}
   const deadline=Date.now()+10000;let candidate=null,stableSince=0;
   function wait(){
    if(token!==engine.generation)return;
@@ -73,10 +111,28 @@
    turnTimer=setTimeout(wait,200);
   }wait();
  }
+ async function waitOCR(old,token){
+  const deadline=Date.now()+15000;let candidate=null,stableSince=0;
+  while(token===engine.generation&&Date.now()<deadline){
+   await new Promise(resolve=>{turnTimer=setTimeout(resolve,400);});
+   if(token!==engine.generation)return;
+   const base=read();
+   if(base.status==='blocked'){invalidate('需要登录、验证或阅读权限，已停止。');return;}
+   try{
+    const next=await recognize(base,token);
+    if(token!==engine.generation)return;
+    if(next&&next.text!==old.text&&Date.now()<deadline){
+     if(candidate?.hash===next.hash&&Date.now()-stableSince>=800){page=next;$('preview').value=page.text;engine.start(WeReadCore.split(page.text));speak();return;}
+     if(candidate?.hash!==next.hash){candidate=next;stableSince=Date.now();}
+    }
+   }catch{invalidate('下一页识别未完成，已停止。请手动检查本页。');return;}
+  }
+  if(token===engine.generation)invalidate('翻页后未识别到稳定的新正文，已暂停。');
+ }
  $('inspect').onclick=refresh;
  $('start').onclick=()=>{
   const now=read();
-  if(!$('confirmed').checked||!same(page,now)||now.status!=='ready'){status('请先检查本页并核对文字预览。');return;}
+  if(!$('confirmed').checked||!matches(page,now)||page?.status!=='ready'){status('请先检查本页并核对文字预览。');return;}
   cancel();engine.start(WeReadCore.split(page.text));speak();
  };
  $('pause').onclick=()=>{if(engine.state==='speaking'){engine.pause();synth.pause();status('已暂停');}};
@@ -85,12 +141,14 @@
  $('sample').onclick=()=>{cancel();utter('你好，这是微信读书朗读声音测试。',()=>status('试听完成'),engine.generation,engine.index);};
  $('rate').oninput=()=>{$('speed').textContent=Number($('rate').value).toFixed(1)+'×';};
  // Cancel before the site's handlers can turn a page. Panel actions are inside the shadow tree.
- document.addEventListener('click',e=>{if(e.isTrusted&&!e.composedPath().includes(host)&&['speaking','paused','turning'].includes(engine.state))cancel('页面操作已停止朗读，请重新检查。');},true);
- document.addEventListener('keydown',e=>{if(!e.composedPath().includes(host)&&['ArrowLeft','ArrowRight','PageDown','PageUp',' '].includes(e.key))cancel('键盘导航已停止朗读，请重新检查。');},true);
+ document.addEventListener('click',e=>{if(e.isTrusted&&!e.composedPath().includes(host)&&(page?.source==='ocr'||['speaking','paused','turning','extracting'].includes(engine.state)))invalidate('页面操作已停止朗读，请重新检查。');},true);
+ document.addEventListener('keydown',e=>{if(!e.composedPath().includes(host)&&['ArrowLeft','ArrowRight','PageDown','PageUp',' '].includes(e.key))invalidate('键盘导航已停止朗读，请重新检查。');},true);
  const observer=new MutationObserver(()=>{
-  if(['speaking','paused'].includes(engine.state)&&!same(page,read()))cancel('正文或访问状态发生变化，请重新检查。');
+  if(['speaking','paused'].includes(engine.state)&&!matches(page,read()))invalidate('正文或访问状态发生变化，请重新检查。');
  });
- observer.observe(document.body,{subtree:true,childList:true,characterData:true});
+ observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['src','style','class']});
+ window.addEventListener('resize',()=>{if(page)invalidate('窗口大小已变化，请重新检查本页。');});
+ document.addEventListener('scroll',e=>{if(page?.source==='ocr'&&!e.composedPath().includes(host))invalidate('页面滚动后请重新检查正文。');},true);
  window.addEventListener('pagehide',()=>{cancel();observer.disconnect();});
  synth?.addEventListener('voiceschanged',loadVoices);loadVoices();
 })();

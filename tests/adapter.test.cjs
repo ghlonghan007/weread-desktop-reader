@@ -49,3 +49,34 @@ test('多个独立下一页候选不擅自选择',()=>{
  const r=read('<div class="readerChapterContent">正文。</div><button>下一页</button><a>下一页</a>');
  assert.equal(r.nextFound,false);assert.equal(r.next,null);
 });
+test('正文容器内的按钮导航不作为正文',()=>{
+ const r=read('<div class="readerChapterContent"><button>上一页</button><p>短诗。</p><button>下一页</button></div>');
+ assert.equal(r.status,'ready');assert.equal(r.text,'短诗。');assert.equal(r.nextFound,true);
+});
+test('标题加 Canvas 和导航时返回 unsupported 及裁剪根',()=>{
+ const r=read('<div class="readerChapterContent"><h2>第二章</h2><canvas></canvas><button>上一页</button><button>下一页</button></div>');
+ assert.equal(r.status,'unsupported');assert.equal(r.text,'');assert.equal(r.root.className,'readerChapterContent');
+});
+test('标题加图片时不将标题误报为 DOM 正文',()=>{
+ const r=read('<div class="readerChapterContent"><h2>第二章</h2><img src="page.png" alt="正文图片"></div>');
+ assert.equal(r.status,'unsupported');assert.equal(r.text,'');assert.ok(r.root);
+});
+test('直接文字的纯章节标识不能当作正文',()=>{
+ const r=read('<div class="readerChapterContent">第二章<canvas></canvas><a>下一页</a></div>');
+ assert.equal(r.status,'unsupported');assert.equal(r.text,'');
+});
+test('只有标题与导航而无图像仍不标记 ready',()=>{
+ const r=read('<div class="readerChapterContent"><h2>第二章</h2><nav>上一页 下一页</nav></div>');
+ assert.equal(r.status,'loading');assert.equal(r.text,'');assert.ok(r.root);
+});
+test('图像混排仍保留很短的真实正文，不使用字数阈值',()=>{
+ const r=read('<div class="readerChapterContent"><h2>诗</h2><p>风。</p><img src="illustration.png"></div>');
+ assert.equal(r.status,'ready');assert.equal(r.text,'诗\n风。');
+});
+test('根内链接、按钮角色与脚注导航不混入正文',()=>{
+ const r=read('<div class="readerChapterContent"><div role="button">上一页</div><p>月</p><nav>目录</nav><a>下一页</a></div>');
+ assert.equal(r.status,'ready');assert.equal(r.text,'月');
+});
+test('根外单独图片而无正文容器时为 unsupported',()=>{
+ const r=read('<img src="page.png">');assert.equal(r.status,'unsupported');assert.equal(r.root,null);
+});
