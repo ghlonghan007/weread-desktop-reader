@@ -37,7 +37,7 @@
    // The DOM text layer may contain only a plain div caption while the body is
    // painted on a canvas, including a sibling layer in the same page surface.
    // Do not accept that partial text as the complete page or crop only its title.
-   const canvases=all('canvas');
+   const canvases=all('canvas').filter(canvas=>!canvas.closest('aside,nav,header,footer,button,[role="navigation"],[role="complementary"]'));
    for(let surface=el,depth=0;surface&&!['BODY','HTML'].includes(surface.tagName)&&depth<=2;surface=surface.parentElement,depth++){
     if(canvases.some(canvas=>surface.contains(canvas)))return {...result,status:'unsupported',root:surface};
    }
