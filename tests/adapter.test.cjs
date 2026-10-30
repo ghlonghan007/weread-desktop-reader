@@ -80,3 +80,15 @@ test('根内链接、按钮角色与脚注导航不混入正文',()=>{
 test('根外单独图片而无正文容器时为 unsupported',()=>{
  const r=read('<img src="page.png">');assert.equal(r.status,'unsupported');assert.equal(r.root,null);
 });
+test('普通 div 篇名和画布混排不能把篇名当作完整正文',()=>{
+ const r=read('<main class="readerChapterContent"><div>开篇 看见成长的力量</div><canvas></canvas></main>');
+ assert.equal(r.status,'unsupported');assert.equal(r.text,'');assert.equal(r.root.tagName,'MAIN');
+});
+test('文字层与画布层为兄弟节点时使用共同书页区域识别',()=>{
+ const r=read('<article class="page-surface"><main class="readerChapterContent"><div>引言 看见改变</div></main><section><canvas></canvas></section></article><aside>评论区</aside>');
+ assert.equal(r.status,'unsupported');assert.equal(r.text,'');assert.equal(r.root.className,'page-surface');
+});
+test('正文区域以外的画布和隐藏画布不改变真实 DOM 正文',()=>{
+ const r=read('<main class="readerChapterContent"><p>很短的正文。</p><canvas hidden></canvas></main><aside><canvas></canvas></aside>');
+ assert.equal(r.status,'ready');assert.equal(r.text,'很短的正文。');
+});

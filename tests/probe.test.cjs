@@ -103,3 +103,11 @@ test('检查预取需确认正文，单独检查不调用计费朗读',async()=>
  assert.equal(requests.filter(r=>r.action==='check-ahead').length,1);assert.equal(requests.some(r=>['speak','begin','sample'].includes(r.action)),false);
  assert.match(h.panel.getElementById('status').textContent,/预取.*验证|验证.*预取/);
 });
+test('画布页的无语义篇名不能跳过 OCR，朗读只使用确认后的识别正文',async()=>{
+ const requests=[];
+ const h=setup({html:'<html><body><article><main class="readerChapterContent"><div>引言 看见改变</div></main><canvas></canvas></article></body></html>',nativeOCR:async request=>{requests.push(request);return {ok:true,hash:'stable-body',lines:[{text:'这是画布上的第一段正文。',x:.1,y:.8,width:.7,height:.05},{text:'这也是正文，不应只读篇名。',x:.1,y:.7,width:.7,height:.05}]};}});
+ await h.click('inspect');assert.equal(requests.length,2);
+ assert.match(h.panel.getElementById('preview').value,/第一段正文/);assert.match(h.panel.getElementById('preview').value,/不应只读篇名/);
+ assert.equal(h.panel.getElementById('confirmed').checked,false);assert.equal(h.spoken.length,0);
+ h.panel.getElementById('confirmed').checked=true;h.click('start');assert.equal(h.spoken[0].text,'这是画布上的第一段正文。');
+});
