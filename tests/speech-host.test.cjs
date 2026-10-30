@@ -32,6 +32,7 @@ test('窗口退出注销受限IPC，不给后续窗口保留旧权限',async(t)=
  const h=await setup(t);h.host.dispose();assert.equal(h.ipc.handlers.size,0);
 });
 test('桌面试听使用Chromium网络栈以遵循系统代理，不回退到Node直连',async(t)=>{
+ const originalFetch=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('Node networking must not be used');};t.after(()=>{globalThis.fetch=originalFetch;});
  const requests=[];
  const h=await setup(t,{netFetch:async(url,options)=>{requests.push({url,redirect:options.redirect});return new Response(Buffer.from([0x49,0x44,0x33,4,0,0,0,0,0,0,0xff,0xfb,0x90,0]),{headers:{'content-type':'audio/mpeg'}});}});
  h.win.webContents.send=(channel,command)=>{if(channel==='reader:audio'&&command.type==='play')queueMicrotask(()=>h.ipc.emit('reader:audio-complete',h.event(h.win.webContents),{id:command.id,ok:true}));};
