@@ -1,15 +1,15 @@
 ## ADDED Requirements
 
-### Requirement: One loaded backend
-系统 SHALL 在独立进程串行合成短段，任何时刻最多加载一个本地 TTS 后端。
+### Requirement: One synthesis request
+系统 SHALL 在主进程以 302 固定官方接口串行合成短段，任何时刻最多一个合成请求在途，不加载本地神经语音模型。
 
-#### Scenario: Idle model release
-- **WHEN** 缓存窗口已补齐且 worker 超过空闲卸载时间
-- **THEN** 系统退出该 worker 释放模型，已完成的磁盘音频仍可播放。
+#### Scenario: Cache window ready
+- **WHEN** 当前窗口音频已完成
+- **THEN** 系统停止合成请求，关闭临时后台阅读视图，已完成的磁盘音频仍可播放。
 
-### Requirement: Measured memory selection
-系统 MUST 使用本机实际内存测量选择后端，不将权重大小或激活参数量当作运行占用。
+### Requirement: Private provider credentials
+系统 MUST 仅在主进程使用 API Key，加密保存或从环境变量读取，不向微信读书网页、日志或 Git 暴露凭据。
 
-#### Scenario: Candidate is incompatible
-- **WHEN** 某候选模型在当前 Mac 的短段推理兼容性测试失败
-- **THEN** 系统保留可用语音路径并记录兼容性结果，不将该后端标记为可用。
+#### Scenario: Voice request fails
+- **WHEN** 密钥、余额、模型权限或网络错误阻止合成
+- **THEN** 系统显示可理解的错误且不自动重试计费请求，不将 HTTP 成功但非音频的响应视为可用声音。

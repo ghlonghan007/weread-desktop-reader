@@ -1,11 +1,11 @@
 {
   "name": "weread-desktop-reader",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "test:coverage": "node --experimental-test-coverage --test-coverage-include=\"extension/core.js\" --test-coverage-include=\"extension/adapter.js\" --test-coverage-include=\"desktop/policy.cjs\" --test-coverage-include=\"extension/ocr-layout.js\" --test-coverage-include=\"desktop/ocr-service.cjs\" --test tests/*.test.cjs",
-    "check": "node --check extension/core.js && node --check extension/adapter.js && node --check extension/probe.js && node --check desktop/main.cjs && node --check desktop/policy.cjs && node --check desktop/shell-preload.cjs && node --check desktop/shell.js && node --check desktop/reader-preload.cjs && node --check scripts/build-preload.cjs && node --check scripts/package.cjs && node --check desktop/ocr-service.cjs && node --check extension/ocr-layout.js",
+    "test:coverage": "node --experimental-test-coverage --test-coverage-include=\"extension/core.js\" --test-coverage-include=\"extension/adapter.js\" --test-coverage-include=\"desktop/policy.cjs\" --test-coverage-include=\"extension/ocr-layout.js\" --test-coverage-include=\"desktop/ocr-service.cjs\" --test-coverage-include=\"desktop/cloud-speech.cjs\" --test-coverage-include=\"desktop/audio-cache.cjs\" --test-coverage-include=\"desktop/speech-session.cjs\" --test-coverage-include=\"desktop/audio-player.cjs\" --test-coverage-include=\"desktop/read-ahead.cjs\" --test tests/*.test.cjs",
+    "check": "node --check extension/core.js && node --check extension/adapter.js && node --check extension/probe.js && node --check desktop/main.cjs && node --check desktop/policy.cjs && node --check desktop/shell-preload.cjs && node --check desktop/shell.js && node --check desktop/reader-preload.cjs && node --check scripts/build-preload.cjs && node --check scripts/package.cjs && node --check desktop/ocr-service.cjs && node --check extension/ocr-layout.js && node --check desktop/cloud-speech.cjs && node --check desktop/audio-cache.cjs && node --check desktop/speech-session.cjs && node --check desktop/audio-player.cjs && node --check desktop/read-ahead.cjs && node --check desktop/speech-host.cjs && node --check desktop/settings-preload.cjs && node --check desktop/settings.js && node --check desktop/shell-audio.js && node --check desktop/prefetch-preload.cjs && node --check extension/prefetch.js",
     "build": "node scripts/build-native.cjs && node scripts/build-preload.cjs",
     "start": "npm run build && electron .",
     "smoke:desktop": "npm run build && electron . --smoke-test",

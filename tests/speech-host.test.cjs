@@ -1,0 +1,33 @@
+'use strict';
+const {test}=require('node:test');const assert=require('node:assert/strict');const {EventEmitter}=require('node:events');
+const vm=require('node:vm');const fs=require('node:fs');const path=require('node:path');const os=require('node:os');const {pathToFileURL}=require('node:url');const {createRequire}=require('node:module');
+const hostPath=path.resolve('desktop/speech-host.cjs');
+async function setup(t){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'weread-host-test-')),ipc=new EventEmitter();ipc.handlers=new Map();ipc.handle=(k,fn)=>ipc.handlers.set(k,fn);ipc.removeHandler=k=>ipc.handlers.delete(k);
+ function contents(url){const wc=new EventEmitter();return Object.assign(wc,{mainFrame:{url},getURL:()=>url,isDestroyed:()=>false,send(){},setWindowOpenHandler(){}});}
+ const app=new EventEmitter();app.getPath=()=>dir;
+ const win={webContents:contents(pathToFileURL(path.resolve('desktop/shell.html')).href),isDestroyed:()=>false};
+ const url='https://weread.qq.com/web/reader/book',view={webContents:contents(url),getBounds:()=>({width:1000,height:700})};let modal;
+ class Window extends EventEmitter{constructor(){super();this.webContents=contents('');modal=this;}isDestroyed(){return false;}loadFile(file){this.webContents.mainFrame.url=pathToFileURL(file).href;return Promise.resolve();}destroy(){this.emit('closed');}show(){}focus(){}}
+ const secure={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s).map(x=>x^0x55),decryptString:b=>Buffer.from(b).map(x=>x^0x55).toString()};
+ const module={exports:{}},actualRequire=createRequire(hostPath);
+ vm.runInNewContext(fs.readFileSync(hostPath,'utf8'),{module,exports:module.exports,require:name=>name==='electron'?{BrowserWindow:Window,ipcMain:ipc,safeStorage:secure}:actualRequire(name),__dirname:path.dirname(hostPath),process,Buffer,DOMException,AbortController,setTimeout,clearTimeout});
+ const host=module.exports.installSpeechHost({app,win,view,readerSession:{},status(){}});
+ t.after(()=>{host.dispose();fs.rmSync(dir,{recursive:true,force:true});});
+ const event=wc=>({sender:wc,senderFrame:wc.mainFrame});
+ return {dir,ipc,host,url,view,win,event,modal:()=>modal};
+}
+test('网页及子帧不能读写密钥设置；本地设置界面只返回密钥存在状态',async(t)=>{
+ const h=await setup(t),settings=h.ipc.handlers.get('reader:speech-settings'),speech=h.ipc.handlers.get('reader:speech');
+ assert.equal((await settings(h.event(h.view.webContents),{action:'get'})).ok,false);
+ h.host.openSettings();const modal=h.modal();
+ const saved=await settings(h.event(modal.webContents),{action:'save',engine:'302',model:'doubao',voice:'test',apiKey:'private-test-only'});
+ assert.equal(saved.ok,true);assert.equal(saved.hasKey,true);assert.equal(JSON.stringify(saved).includes('private-test-only'),false);
+ const result=await speech(h.event(h.view.webContents),{action:'status',url:h.url});assert.equal(result.hasKey,true);assert.equal(JSON.stringify(result).includes('private-test-only'),false);
+ assert.equal((await speech({sender:h.view.webContents,senderFrame:{url:h.url}},{action:'status',url:h.url})).ok,false);
+ assert.equal((await speech(h.event(h.view.webContents),{action:'status',url:'https://example.com'})).ok,false);
+ assert.equal(fs.readFileSync(path.join(h.dir,'speech-settings.json'),'utf8').includes('private-test-only'),false);
+});
+test('窗口退出注销受限IPC，不给后续窗口保留旧权限',async(t)=>{
+ const h=await setup(t);h.host.dispose();assert.equal(h.ipc.handlers.size,0);
+});

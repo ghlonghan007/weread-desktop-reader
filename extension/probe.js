@@ -11,7 +11,7 @@
  <output id="status" aria-live="polite">等待检查</output>
  <small id="backend">系统语音</small><label>中文声音<select id="voice" aria-label="中文声音"></select></label>
  <label>语速 <input id="rate" aria-label="语速" type="range" min="0.5" max="2" step="0.1" value="1"><span id="speed">1.0×</span></label>
- <details><summary>本页文字预览（仅本机内存）</summary><textarea id="preview" readonly aria-label="本页文字预览"></textarea></details>
+ <details><summary>本页文字预览</summary><textarea id="preview" readonly aria-label="本页文字预览"></textarea></details>
  <label><input id="confirmed" type="checkbox">已核对预览是当前页正文</label>
  <label><input id="auto" type="checkbox">实验：读完自动翻页（需先验证按钮）</label>
  <button id="start">朗读本页</button><button id="pause">暂停</button><button id="resume">继续</button><button id="stop">停止</button>

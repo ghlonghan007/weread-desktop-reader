@@ -25,7 +25,7 @@ class AudioCache{
    const data=await generate(signal);if(epoch!==this.epoch||signal.aborted)throw abortError();
    if(!Buffer.isBuffer(data)||!data.length)throw new Error('音频未完成。');
    const used=[...this.entries.values()].reduce((sum,item)=>sum+item.bytes,0);if(used+data.length>this.maxBytes)throw new Error('缓存空间已满，已暂停生成后续音频。');
-   await fs.mkdir(this.dir,{recursive:true,mode:0o700});
+   await fs.mkdir(this.dir,{recursive:true,mode:0o700});if(epoch!==this.epoch||signal.aborted)throw abortError();
    const file=path.join(this.dir,key+'.mp3'),temp=file+'.'+randomUUID()+'.tmp';
    try{
     await fs.writeFile(temp,data,{mode:0o600});if(epoch!==this.epoch||signal.aborted)throw abortError();
