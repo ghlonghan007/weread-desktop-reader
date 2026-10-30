@@ -1,5 +1,5 @@
 'use strict';
-const {BrowserWindow,ipcMain,safeStorage}=require('electron');const path=require('node:path');const fs=require('node:fs');
+const {BrowserWindow,ipcMain,safeStorage,net}=require('electron');const path=require('node:path');const fs=require('node:fs');
 const {pathToFileURL}=require('node:url');const {randomUUID,createHash}=require('node:crypto');
 const {SpeechSettings,synthesize302}=require('./cloud-speech.cjs');const {AudioCache}=require('./audio-cache.cjs');
 const {AudioPlayer}=require('./audio-player.cjs');const {SpeechSession}=require('./speech-session.cjs');const {createReadAhead}=require('./read-ahead.cjs');
@@ -59,10 +59,12 @@ function installSpeechHost({app,win,view,readerSession,status}){
   advance:(worker,signal)=>ask(worker,'next',signal),
   close:worker=>{if(!worker.isDestroyed())worker.destroy();}
  });
- const service=new SpeechSession({cache,settings,player,readAhead,status});
+ // Chromium follows the user's system proxy/PAC settings; Node fetch does not.
+ const synthesize=request=>synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
+ const service=new SpeechSession({cache,settings,player,readAhead,status,synthesize});
  async function sample(){
   if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,model:config.model,voice:config.voice};
-  await cache.ensure(identity,signal=>synthesize302({...identity,apiKey:settings.getKey(),signal}));
+  await cache.ensure(identity,signal=>synthesize({...identity,apiKey:settings.getKey(),signal}));
   await player.play(await cache.read(identity),{rate:1});
  }
  function openSettings(){
