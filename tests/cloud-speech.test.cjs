@@ -13,7 +13,7 @@ test('302请求限定固定官方地址，只请求二进制音频',async()=>{
 });
 test('缺密钥、非法音色和过长正文不发出计费请求',async()=>{
  let calls=0;const fetchImpl=async()=>{calls++;};
- for(const invalid of [{apiKey:''},{voice:'\nbad'},{text:'长'.repeat(601)},{text:''}])await assert.rejects(synthesize302({text:'测试',apiKey:'key',...config,...invalid,fetchImpl}));
+ for(const invalid of [{apiKey:''},{apiKey:'误填的中文密钥'},{voice:'\nbad'},{text:'长'.repeat(601)},{text:''}])await assert.rejects(synthesize302({text:'测试',apiKey:'key',...config,...invalid,fetchImpl}));
  assert.equal(calls,0);
 });
 test('计费错误不自动重试，不把服务商响应正文或密钥带入错误',async()=>{
@@ -51,4 +51,12 @@ test('无法安全加密时不落盘密钥；环境变量可在内存使用',asy
  assert.equal(settings.getKey(),'env-secret');assert.equal(settings.public().hasKey,true);
  await assert.rejects(settings.save({engine:'302',apiKey:'new-key',...config}),/加密/);
  assert.deepEqual(await fs.readdir(dir),[]);
+});
+test('非ASCII密钥在保存前拒绝，不替换已保存的有效密钥',async(t)=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'weread-settings-test-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const secure={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s).map(x=>x^0x55),decryptString:b=>Buffer.from(b).map(x=>x^0x55).toString()};
+ const settings=new SpeechSettings({file:path.join(dir,'speech.json'),secure,env:{}});
+ await settings.save({engine:'302',apiKey:'valid-test-key',...config});
+ await assert.rejects(settings.save({engine:'302',apiKey:'误填的中文密钥',...config}),/格式/);
+ assert.equal(settings.getKey(),'valid-test-key');
 });
