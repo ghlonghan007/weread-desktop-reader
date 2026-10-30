@@ -34,6 +34,13 @@
   if(roots.length===1){
    const el=roots[0];
    result.root=el;
+   // The DOM text layer may contain only a plain div caption while the body is
+   // painted on a canvas, including a sibling layer in the same page surface.
+   // Do not accept that partial text as the complete page or crop only its title.
+   const canvases=all('canvas');
+   for(let surface=el,depth=0;surface&&!['BODY','HTML'].includes(surface.tagName)&&depth<=2;surface=surface.parentElement,depth++){
+    if(canvases.some(canvas=>surface.contains(canvas)))return {...result,status:'unsupported',root:surface};
+   }
    const text=contentText(el,visible);
    // Heading or bare chapter/page labels do not establish readable DOM body.
    // Structural evidence preserves short poems without a character-count cutoff.
