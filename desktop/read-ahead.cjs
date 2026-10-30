@@ -26,7 +26,11 @@ function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise
     throw new Error('未识别到稳定的新书页，请手动翻页。');
    }
    let current=await stable();
-   if(normalized(current.text)!==normalized(text))throw new Error('后台定位与当前页不一致，暂只缓存当前页。');
+   if(normalized(current.text)!==normalized(text)){
+    const a=normalized(text),b=normalized(current.text);let prefix=0,suffix=0;while(prefix<Math.min(a.length,b.length)&&a[prefix]===b[prefix])prefix++;while(suffix<Math.min(a.length,b.length)&&a[a.length-1-suffix]===b[b.length-1-suffix])suffix++;
+    const pairs=value=>new Set(Array.from({length:Math.max(0,value.length-1)},(_,i)=>value.slice(i,i+2))),ap=pairs(a),bp=pairs(b);let common=0;for(const pair of ap)if(bp.has(pair))common++;
+    const error=new Error('后台定位与当前页不一致，暂只缓存当前页。');error.diagnostics={expectedCharacters:a.length,backgroundCharacters:b.length,matchingPrefix:prefix,matchingSuffix:suffix,overlapPercent:Math.round(20000*common/Math.max(1,ap.size+bp.size))/100};throw error;
+   }
    for(let number=page+1;number<=last;number++){
     abort(signal);if(!current.nextFound)return;
     await advance(worker,signal);const next=await stable(current.text);current=next;

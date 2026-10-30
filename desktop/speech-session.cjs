@@ -3,7 +3,7 @@ const {RollingWindow,cacheKey,splitAudioText}=require('./audio-cache.cjs');const
 const cancelled=()=>new DOMException('已取消','AbortError');
 const normalized=text=>text.replace(/\s+/gu,'');
 class SpeechSession{
- constructor({cache,settings,player,readAhead,status=()=>{},synthesize=synthesize302}){Object.assign(this,{cache,settings,player,readAhead,status,synthesize});this.session=null;this.background=Promise.resolve();}
+ constructor({cache,settings,player,readAhead,status=()=>{},diagnostic=()=>{},synthesize=synthesize302}){Object.assign(this,{cache,settings,player,readAhead,status,diagnostic,synthesize});this.session=null;this.background=Promise.resolve();}
  config(){const config=this.settings.public();if(config.engine!=='302'||!config.hasKey)throw new Error('请先在语音设置中填写 302 API Key 并选择 302。');return config;}
  cancel(){if(this.session)this.session.controller.abort();this.session=null;this.cache.cancelPending();this.player.stop();}
  async begin({url,text,token,continuous=false}){
@@ -57,7 +57,7 @@ class SpeechSession{
      for(const identity of future.identities)jobs.push(this.ensure(s,identity,next.number).then(()=>{if(this.session===s)this.status(`302：已准备第 ${next.number} 页音频，目标至第 ${s.window.last} 页。`);},error=>{if(error.name!=='AbortError'&&this.session===s){s.blocked=true;this.status('后续音频生成已停止：'+error.message);}}));
     }
     await Promise.all(jobs);
-   }catch(error){if(error.name!=='AbortError'&&this.session===s){s.blocked=true;this.status('后续页预取已停止：'+error.message);}}
+   }catch(error){if(error.name!=='AbortError'&&this.session===s){s.blocked=true;if(error.diagnostics)this.diagnostic(error.diagnostics);this.status('后续页预取已停止：'+error.message);}}
    finally{s.running=false;if(this.session===s&&!s.blocked&&s.window.last>last)this.refill(s);}
   })();this.background=background;
  }

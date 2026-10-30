@@ -7,7 +7,7 @@
  ui.innerHTML=`<style>
  :host{all:initial}section{font:14px/1.6 system-ui;color:#17263a;background:#fff;border:1px solid #ccd8e4;border-radius:16px;box-shadow:0 12px 48px #0003;width:320px;padding:18px;max-height:80vh;overflow:auto}h2{margin:0;font-size:18px}small{color:#5a6c80}button,select,input{font:inherit}button{border:1px solid #bbcbd9;border-radius:8px;background:#f4f8fc;padding:6px 10px;cursor:pointer;margin:4px 2px}button:focus-visible{outline:2px solid #176dc2}textarea{box-sizing:border-box;width:100%;height:100px;font:13px/1.5 system-ui}select{max-width:100%}label{display:block;margin:8px 0}output{display:block;color:#275c80;white-space:pre-wrap}details{margin-top:8px}</style>
  <section aria-label="朗读验证面板"><h2>微信读书 · 朗读验证</h2><small>先检查正文，再试听。图像正文会自动尝试本机 OCR。</small>
- <div><button id="inspect">检查本页</button><button id="sample">试听声音</button></div>
+ <div><button id="inspect">检查本页</button><button id="sample">试听声音</button><button id="check-ahead">检查预取</button></div>
  <output id="status" aria-live="polite">等待检查</output>
  <small id="backend">系统语音</small><label>中文声音<select id="voice" aria-label="中文声音"></select></label>
  <label>语速 <input id="rate" aria-label="语速" type="range" min="0.5" max="2" step="0.1" value="1"><span id="speed">1.0×</span></label>
@@ -150,6 +150,13 @@
   if(token===engine.generation)invalidate('翻页后未识别到稳定的新正文，已暂停。');
  }
  $('inspect').onclick=refresh;
+ $('check-ahead').onclick=async()=>{
+  if(!globalThis.WeReadNativeSpeech){status('检查预取需使用桌面版。');return;}
+  if(!$('confirmed').checked||page?.status!=='ready'||!matches(page,read())){status('请先检查本页并核对文字预览。');return;}
+  cancel();const token=engine.generation;engine.state='extracting';status('正在验证后台下一页，不生成计费音频…');
+  try{const result=await native({action:'check-ahead',text:page.text});if(token!==engine.generation)return;engine.state='idle';status(result.ok?'后台预取验证通过：可独立读取下一页。':result.error||'后台预取暂不可用。');}
+  catch{if(token===engine.generation){engine.state='idle';status('后台预取验证未完成，请重试。');}}
+ };
  $('start').onclick=()=>{
   const now=read();
   if(!$('confirmed').checked||!matches(page,now)||page?.status!=='ready'){status('请先检查本页并核对文字预览。');return;}

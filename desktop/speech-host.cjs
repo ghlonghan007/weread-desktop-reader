@@ -9,7 +9,7 @@ function installSpeechHost({app,win,view,readerSession,status}){
  const shellURL=pathToFileURL(path.join(__dirname,'shell.html')).href,settingsURL=pathToFileURL(path.join(__dirname,'settings.html')).href;
  const settings=new SpeechSettings({file:path.join(app.getPath('userData'),'speech-settings.json'),secure:safeStorage});
  const cacheDir=path.join(app.getPath('temp'),'WereadReaderPreview-audio-'+randomUUID()),cache=new AudioCache({dir:cacheDir});
- let settingsWindow=null,disposed=false;const backgroundWindows=new Set();
+ let settingsWindow=null,disposed=false,preflight=null;const backgroundWindows=new Set();
  const player=new AudioPlayer(command=>{if(!win.isDestroyed())win.webContents.send('reader:audio',command);});
  const trustedShell=event=>!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;
  const trustedSettings=event=>settingsWindow&&!settingsWindow.isDestroyed()&&event.sender===settingsWindow.webContents&&event.senderFrame===settingsWindow.webContents.mainFrame&&event.senderFrame.url===settingsURL;
@@ -61,7 +61,8 @@ function installSpeechHost({app,win,view,readerSession,status}){
  });
  // Chromium follows the user's system proxy/PAC settings; Node fetch does not.
  const synthesize=request=>synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
- const service=new SpeechSession({cache,settings,player,readAhead,status,synthesize});
+ const diagnostic=metrics=>{try{fs.writeFileSync(path.join(app.getPath('userData'),'cache-diagnostics.json'),JSON.stringify(metrics),{mode:0o600});}catch{}};
+ const service=new SpeechSession({cache,settings,player,readAhead,status,synthesize,diagnostic});
  async function sample(){
   if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,model:config.model,voice:config.voice};
   await cache.ensure(identity,signal=>synthesize({...identity,apiKey:settings.getKey(),signal}));
@@ -92,9 +93,16 @@ function installSpeechHost({app,win,view,readerSession,status}){
     case 'status':return {ok:true,...settings.public()};
     case 'begin':return {ok:true,...await service.begin(request)};
     case 'speak':await service.speak(request);return {ok:true};
+    case 'check-ahead':{
+     if(typeof request.text!=='string'||!request.text.trim()||request.text.length>50000)throw new Error('请先确认当前页正文。');
+     preflight?.abort();const controller=new AbortController();preflight=controller;
+     try{let found=false;for await(const next of readAhead({page:1,last:2,url:request.url,text:request.text,signal:controller.signal})){found=true;break;}if(!found)throw new Error('未找到可读取的下一页。');return {ok:true};}
+     catch(error){if(error.diagnostics)diagnostic(error.diagnostics);throw error;}
+     finally{if(preflight===controller)preflight=null;}
+    }
     case 'pause':service.pause();return {ok:true};
     case 'resume':service.resume();return {ok:true};
-    case 'cancel':service.cancel();return {ok:true};
+    case 'cancel':preflight?.abort();service.cancel();return {ok:true};
     case 'sample':await sample();return {ok:true};
     default:return {ok:false,error:'不支持的朗读操作。'};
    }
@@ -102,7 +110,7 @@ function installSpeechHost({app,win,view,readerSession,status}){
  });
  const audioComplete=(event,result)=>{if(trustedShell(event))player.complete(result);};ipcMain.on('reader:audio-complete',audioComplete);
  const stopOnNavigation=(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace)service.cancel();};view.webContents.on('did-start-navigation',stopOnNavigation);
- function clean(){service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
+ function clean(){preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech'])ipcMain.removeHandler(channel);}
  return {openSettings,dispose};
