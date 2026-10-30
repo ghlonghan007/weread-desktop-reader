@@ -95,3 +95,11 @@ test('302错误展示给用户且不悄悄切换系统声音',async()=>{
  await new Promise(resolve=>setImmediate(resolve));await h.click('inspect');h.panel.getElementById('confirmed').checked=true;h.click('start');await new Promise(resolve=>setImmediate(resolve));
  assert.match(h.panel.getElementById('status').textContent,/API Key/);assert.equal(h.spoken.length,0);
 });
+test('检查预取需确认正文，单独检查不调用计费朗读',async()=>{
+ const requests=[];const h=setup({nativeSpeech:async request=>{requests.push(request);return request.action==='status'?{ok:true,engine:'302',hasKey:false}:{ok:true};}});
+ await new Promise(resolve=>setImmediate(resolve));await h.click('inspect');await h.click('check-ahead');
+ assert.equal(requests.filter(r=>r.action==='check-ahead').length,0);
+ h.panel.getElementById('confirmed').checked=true;await h.click('check-ahead');
+ assert.equal(requests.filter(r=>r.action==='check-ahead').length,1);assert.equal(requests.some(r=>['speak','begin','sample'].includes(r.action)),false);
+ assert.match(h.panel.getElementById('status').textContent,/预取.*验证|验证.*预取/);
+});
