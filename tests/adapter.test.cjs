@@ -89,6 +89,10 @@ test('文字层与画布层为兄弟节点时使用共同书页区域识别',()=
  assert.equal(r.status,'unsupported');assert.equal(r.text,'');assert.equal(r.root.className,'page-surface');
 });
 test('正文区域以外的画布和隐藏画布不改变真实 DOM 正文',()=>{
- const r=read('<main class="readerChapterContent"><p>很短的正文。</p><canvas hidden></canvas></main><aside><canvas></canvas></aside>');
+ const r=read('<html><body><div class="app"><main class="readerChapterContent"><p>很短的正文。</p><canvas hidden></canvas></main><aside><canvas></canvas></aside></div></body></html>');
+ assert.equal(r.status,'ready');assert.equal(r.text,'很短的正文。');
+});
+test('导航里的画布不是正文绘制层',()=>{
+ const r=read('<html><body><main class="readerChapterContent"><p>很短的正文。</p><nav><canvas></canvas></nav></main></body></html>');
  assert.equal(r.status,'ready');assert.equal(r.text,'很短的正文。');
 });
