@@ -126,3 +126,6 @@ test('页面变化后底部控制收到清空的正文与确认，旧预览不�
  const event=h.document.createEvent('Event');event.initEvent('click',true,true);Object.defineProperty(event,'isTrusted',{value:true});h.document.dispatchEvent(event);
  assert.equal(updates.at(-1).text,'');assert.equal(updates.at(-1).confirmed,false);assert.equal(updates.at(-1).ready,false);
 });
+test('底部确认命令遇到已变化的正文时清除旧预览，不确认旧页',async()=>{
+ const updates=[];const h=setup({nativePublish:v=>updates.push(v)});await h.context.WeReadApplyPanel({action:'inspect'});h.document.querySelector('main').textContent='更新后的另一页。';await h.context.WeReadApplyPanel({action:'confirm',value:true});assert.equal(updates.at(-1).confirmed,false);assert.equal(updates.at(-1).text,'');
+});

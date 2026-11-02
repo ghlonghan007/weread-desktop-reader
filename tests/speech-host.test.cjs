@@ -41,3 +41,9 @@ test('桌面试听使用Chromium网络栈以遵循系统代理，不回退到Nod
  const result=await settings(event,{action:'sample'});assert.equal(result.ok,true);
  assert.deepEqual(requests,[{url:'https://api.302.ai/302/audio/speech',redirect:'error'}]);
 });
+test('设置返回实际缓存字节与语速，非法语速不覆盖原设置',async t=>{
+ const h=await setup(t);h.host.openSettings();const settings=h.ipc.handlers.get('reader:speech-settings'),event=h.event(h.modal().webContents);
+ const before=await settings(event,{action:'get'});assert.equal(before.cacheBytes,0);assert.equal(before.rate,1);
+ const bad=await settings(event,{action:'save',engine:'302',model:'doubao',voice:'test',apiKey:'',rate:99});assert.equal(bad.ok,false);
+ assert.equal((await settings(event,{action:'get'})).engine,before.engine);
+});
