@@ -19,7 +19,7 @@ function context(){const wc=view?.webContents;return {...library.public(),mode,l
 function broadcast(){if(win&&!win.isDestroyed())win.webContents.send('reader:ui-context',context());}
 function closePreview(){previewSnapshot=null;if(previewWindow&&!previewWindow.isDestroyed())previewWindow.close();}
 function showHome(){speechHost?.stop();closePreview();uiHost?.clear();mode='home';loading=false;layout();broadcast();status('就绪 · 本机最近打开的书，登录请打开官方书架。');return true;}
-async function changeRate(rate,send=true){await library.setRate(rate);broadcast();if(send&&isBookURL(view?.webContents.getURL()))uiHost?.send({action:'rate',value:rate});}
+async function changeRate(rate,send=true){await library.setRate(rate);broadcast();if(send&&mode==='reader'&&!loading&&isBookURL(view?.webContents.getURL()))uiHost?.send({action:'rate',value:rate});}
 async function rememberBook(){const wc=view?.webContents;if(!wc||wc.isDestroyed()||!isBookURL(wc.getURL()))return;const pieces=wc.getTitle().replace(/\s*[-—|]\s*微信读书.*$/u,'').split(/\s+-\s+/u);if(!pieces[0]||pieces[0]==='微信读书')return;bookTitle=pieces[0].slice(0,200);try{await library.remember({url:wc.getURL(),title:bookTitle,author:(pieces[1]||'').slice(0,150)});broadcast();}catch{status('本机书籍记录未保存，可继续在当前书页阅读。');}}
 async function load(url){
  speechHost?.stop();closePreview();uiHost?.clear();mode=isBookURL(url)?'reader':'official';loading=true;bookTitle='';layout();broadcast();
@@ -96,7 +96,7 @@ async function createWindow(){
  win.webContents.on('will-navigate',event=>event.preventDefault());
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  const ownedView=view;
- uiHost=installReaderUI({ipcMain,win,view,getContext:context,onRate:rate=>changeRate(rate,false),onPanel:state=>{if(previewSnapshot&&(!state?.ready||state.url!==previewSnapshot.url||state.text!==previewSnapshot.text))closePreview();if(state&&rateAppliedURL!==state.url){rateAppliedURL=state.url;uiHost.send({action:'rate',value:library.rate});}}});const ownedUI=uiHost;
+ uiHost=installReaderUI({ipcMain,win,view,getContext:context,onRate:rate=>changeRate(rate,false),onPanel:state=>{if(!state)rateAppliedURL='';if(previewSnapshot&&(!state?.ready||state.url!==previewSnapshot.url||state.text!==previewSnapshot.text))closePreview();if(state&&rateAppliedURL!==state.url){rateAppliedURL=state.url;uiHost.send({action:'rate',value:library.rate});}}});const ownedUI=uiHost;
  speechHost=installSpeechHost({app,win,view,readerSession:ses,status,getRate:()=>library.rate,setRate:changeRate});const ownedSpeech=speechHost;
  view.webContents.on('did-navigate',(_event,url)=>{mode=isBookURL(url)?'reader':'official';uiHost.clear();layout();broadcast();});
  view.webContents.on('did-navigate-in-page',(_event,url,isMain)=>{if(isMain){mode=isBookURL(url)?'reader':'official';layout();broadcast();void rememberBook();}});
