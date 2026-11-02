@@ -2,7 +2,7 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const {EventEmitter}=require('node:events');
 const vm=require('node:vm');const fs=require('node:fs');const path=require('node:path');const os=require('node:os');const {pathToFileURL}=require('node:url');const {createRequire}=require('node:module');
 const hostPath=path.resolve('desktop/speech-host.cjs');
-async function setup(t,{netFetch}={}){
+async function setup(t,{netFetch,readAhead}={}){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'weread-host-test-')),ipc=new EventEmitter();ipc.handlers=new Map();ipc.handle=(k,fn)=>ipc.handlers.set(k,fn);ipc.removeHandler=k=>ipc.handlers.delete(k);
  function contents(url){const wc=new EventEmitter();return Object.assign(wc,{mainFrame:{url},getURL:()=>url,isDestroyed:()=>false,send(){},setWindowOpenHandler(){}});}
  const app=new EventEmitter();app.getPath=()=>dir;
@@ -11,7 +11,7 @@ async function setup(t,{netFetch}={}){
  class Window extends EventEmitter{constructor(){super();this.webContents=contents('');modal=this;}isDestroyed(){return false;}loadFile(file){this.webContents.mainFrame.url=pathToFileURL(file).href;return Promise.resolve();}destroy(){this.emit('closed');}show(){}focus(){}}
  const secure={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s).map(x=>x^0x55),decryptString:b=>Buffer.from(b).map(x=>x^0x55).toString()};
  const module={exports:{}},actualRequire=createRequire(hostPath);
- vm.runInNewContext(fs.readFileSync(hostPath,'utf8'),{module,exports:module.exports,require:name=>name==='electron'?{BrowserWindow:Window,ipcMain:ipc,safeStorage:secure,net:{fetch:netFetch}}:actualRequire(name),__dirname:path.dirname(hostPath),process,Buffer,DOMException,AbortController,setTimeout,clearTimeout});
+ vm.runInNewContext(fs.readFileSync(hostPath,'utf8'),{module,exports:module.exports,require:name=>name==='electron'?{BrowserWindow:Window,ipcMain:ipc,safeStorage:secure,net:{fetch:netFetch}}:name==='./read-ahead.cjs'&&readAhead?{createReadAhead:()=>readAhead}:actualRequire(name),__dirname:path.dirname(hostPath),process,Buffer,DOMException,AbortController,setTimeout,clearTimeout});
  const host=module.exports.installSpeechHost({app,win,view,readerSession:{},status(){}});
  t.after(()=>{host.dispose();fs.rmSync(dir,{recursive:true,force:true});});
  const event=wc=>({sender:wc,senderFrame:wc.mainFrame});
@@ -46,4 +46,11 @@ test('设置返回实际缓存字节与语速，非法语速不覆盖原设置',
  const before=await settings(event,{action:'get'});assert.equal(before.cacheBytes,0);assert.equal(before.rate,1);
  const bad=await settings(event,{action:'save',engine:'302',model:'doubao',voice:'test',apiKey:'',rate:99});assert.equal(bad.ok,false);
  assert.equal((await settings(event,{action:'get'})).engine,before.engine);
+});
+
+test('返回本机书架时停止后台定位检查，不留下取页窗口',async t=>{
+ let observed;
+ const h=await setup(t,{readAhead:async function*({signal}){observed=signal;await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));throw new DOMException('已取消','AbortError');}});
+ const pending=h.ipc.handlers.get('reader:speech')(h.event(h.view.webContents),{action:'check-ahead',url:h.url,text:'已核对正文。'});
+ h.host.stop();assert.equal(observed.aborted,true);assert.equal((await pending).ok,false);
 });
