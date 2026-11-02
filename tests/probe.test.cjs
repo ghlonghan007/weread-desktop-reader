@@ -134,3 +134,9 @@ test('画布与标题导航分层时只截取正文画布范围',async()=>{
  h.document.querySelector('canvas').getBoundingClientRect=()=>({x:100,y:80,width:600,height:400});await h.click('inspect');
  assert.deepEqual(JSON.parse(JSON.stringify(rectangles[0])),{x:100,y:80,width:600,height:400});assert.deepEqual(rectangles[1],rectangles[0]);assert.match(h.panel.getElementById('preview').value,/这是正文/);
 });
+
+test('精确匹配当前章名的顶部小标题不重复进入画布正文截图',async()=>{
+ const rectangles=[];const h=setup({html:'<html><head><title>测试书 - 自序 开始 - 作者 - 微信读书</title></head><body><main><div class="readerChapterContent">自序 开始</div><canvas></canvas><button>下一页</button></main></body></html>',nativeOCR:async request=>{rectangles.push(request.rect);return {ok:true,hash:'page',lines:[{text:'自序 开始。正文。',x:.1,y:.8,width:.6,height:.05}]};}});
+ h.document.querySelector('canvas').getBoundingClientRect=()=>({x:100,y:60,width:600,height:400});h.document.querySelector('.readerChapterContent').getBoundingClientRect=()=>({x:100,y:80,width:600,height:18});await h.click('inspect');
+ assert.deepEqual(JSON.parse(JSON.stringify(rectangles[0])),{x:100,y:98,width:600,height:362});
+});
