@@ -114,6 +114,6 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  function clean(){preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech'])ipcMain.removeHandler(channel);}
- return {openSettings,dispose,stop(){if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();}};
+ return {openSettings,dispose,stop(){preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();}};
 }
 module.exports={installSpeechHost};
