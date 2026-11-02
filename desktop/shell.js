@@ -1,11 +1,25 @@
 'use strict';
-const status=document.getElementById('status');
-window.reader.onStatus(text=>{status.textContent=text;});
-document.getElementById('book').onsubmit=async event=>{
- event.preventDefault();
- try{const result=await window.reader.openBook(document.getElementById('url').value.trim());if(!result.ok)status.textContent=result.error||'页面加载失败，请稍后重试。';}
- catch{status.textContent='暂时无法打开书页，请重试。';}
-};
-for(const command of ['home','back','reload'])document.getElementById(command).onclick=()=>window.reader.navigate(command).catch(()=>{status.textContent='操作失败，请重试。';});
-const speechButton=document.createElement('button');speechButton.type='button';speechButton.textContent='语音设置 / 302';document.getElementById('book').append(speechButton);
-speechButton.onclick=()=>window.reader.openSpeechSettings().catch(()=>{status.textContent='无法打开语音设置，请重试。';});
+const $=id=>document.getElementById(id),api=window.reader;let context={mode:'home',books:[],rate:1,loading:false},panel=null;
+const colors=['#b99073','#627b86','#90a2b4','#a9b69c','#818b9f','#bba77e','#b2a6c6','#9db6b1','#94675f','#717e6f','#cfba76','#8194a1'];
+function status(text){$('status').textContent=text;$('status').title=text;}
+async function run(task){try{const result=await task();if(result&&result.ok===false)throw new Error(result.error||'操作未完成。');return result;}catch(error){status(error.message||'操作未完成，请重试。');return null;}}
+const command=action=>run(()=>api.panelCommand(typeof action==='string'?{action}:action));
+function open(url){return run(()=>api.openBook(url));}
+function renderBooks(){const books=context.books||[];$('books').replaceChildren();$('empty-shelf').hidden=books.length>0;$('recent-hero').hidden=!books.length;$('shelf-count').textContent=books.length?`最近打开 ${books.length} 本 · 保存在这台电脑上`:'本机最近打开的书';
+ if(books.length){const current=books[0];$('recent-title').textContent=current.title;$('recent-author').textContent=current.author||'';$('recent-cover').textContent=current.title;$('recent-meta').textContent='阅读位置由微信读书保留 · 核对当前页正文后即可朗读';$('resume-book').onclick=()=>open(current.url);}
+ books.forEach((book,index)=>{const button=document.createElement('button');button.className='book-card';button.type='button';button.title='打开 '+book.title;const cover=document.createElement('span');cover.className='book-cover';cover.style.background=colors[index%colors.length];const title=document.createElement('strong'),author=document.createElement('small');title.textContent=book.title;author.textContent=book.author||'微信读书';cover.append(title,author);const name=document.createElement('span');name.className='book-name';name.textContent=book.title;const meta=document.createElement('span');meta.className='book-author';const writer=document.createElement('span');writer.textContent=book.author||'微信读书';const date=document.createElement('span');date.textContent=Number.isFinite(book.openedAt)?new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric'}).format(new Date(book.openedAt)):'';meta.append(writer,date);button.append(cover,name,meta);button.onclick=()=>open(book.url);$('books').append(button);});
+}
+function renderPanel(){const p=panel,ready=Boolean(p?.ready),active=p&&['speaking','paused','turning'].includes(p.state),busy=p?.state==='extracting';$('reader-deck').hidden=context.mode!=='reader';$('phase').textContent=busy?'识别中':p?.state==='paused'?'已暂停':p?.state==='speaking'?'正在朗读':p?.state==='turning'?'正在翻页':ready?(p.confirmed?'正文已核对':'等待核对'):'等待识别';$('phase').className='badge '+(ready&&p.confirmed?'success':busy||active?'busy':'');
+ $('segment-info').textContent=ready?(p.count&&active?`第 ${Math.min(p.index+1,p.count)} 段 / 共 ${p.count} 段 · `:'')+`本页 ${p.text.length} 字 · ${p.source==='ocr'?'本机文字识别':'网页文字'}`:'先识别当前书页，再核对正文';$('preview-snippet').textContent=ready?p.text.replace(/\s+/g,' '):'识别后可展开本页全文';$('confirmed').checked=ready&&p.confirmed;$('confirmed').disabled=!ready||busy||Boolean(active);$('preview-button').disabled=!ready;$('start').disabled=!ready||!p.confirmed||Boolean(active)||busy;$('inspect').disabled=context.loading||!p||busy;$('inspect').lastChild.textContent=ready?'重新检查':'检查本页';$('pause').disabled=p?.state!=='speaking';$('resume').disabled=p?.state!=='paused';$('stop').disabled=!p;$('check-ahead').disabled=!ready||!p.confirmed||busy||Boolean(active);$('auto').checked=p?.auto===true;$('auto').disabled=!p;
+ const voice=p?.cloud?`302 云端 · ${p.model||''} · ${p.voice||''}`:p?.voices?.[p.voiceIndex]?.name||'系统语音';$('voice-chip').textContent=voice;$('voice-chip').title=voice;$('status-voice').textContent=p?`${voice} · ${Number(p.rate||1).toFixed(1)}×`:'';$('panel-status').textContent=p?.status||'打开书页后，点击“检查本页”。';$('panel-status').title=p?.status||'';$('rate').value=String(p?.rate||context.rate||1);$('speed').textContent=Number($('rate').value).toFixed(1)+'×';$('native-voice-wrap').hidden=!p||p.cloud;
+ const select=$('native-voice');select.replaceChildren();for(const [i,v] of (p?.voices||[]).entries()){const option=document.createElement('option');option.value=String(i);option.textContent=v.name+(v.local?'（本机）':'（联网）');option.selected=i===p.voiceIndex;select.append(option);}select.disabled=Boolean(active)||busy;
+}
+function onContext(value){if(!value)return;context={...context,...value};if(Object.hasOwn(value,'panel'))panel=value.panel;document.body.dataset.mode=context.mode;$('window-title').textContent=context.mode==='reader'&&context.bookTitle?context.bookTitle+' — 微信读书朗读器':'微信读书朗读器';if(context.url&&document.activeElement!==$('url'))$('url').value=context.url;$('back').disabled=context.mode==='home'&&!context.canBack;$('forward').disabled=!context.canForward;$('reload').disabled=context.mode==='home'||context.loading;renderBooks();renderPanel();}
+api.onContext(onContext);api.onPanel(value=>{panel=value;renderPanel();});api.onStatus(status);void run(()=>api.getContext()).then(value=>{if(value)onContext(value);});
+$('book').onsubmit=event=>{event.preventDefault();return open($('url').value.trim());};
+for(const name of ['back','forward','reload','home'])$(name).onclick=()=>run(()=>api.navigate(name));
+for(const id of ['account','official-shelf','official-link','empty-login'])$(id).onclick=()=>run(()=>api.navigate('official'));
+for(const id of ['settings-button','voice-chip'])$(id).onclick=()=>run(()=>api.openSpeechSettings());
+for(const id of ['inspect','start','pause','resume','stop','check-ahead'])$(id).onclick=()=>command(id);
+$('confirmed').onchange=()=>command({action:'confirm',value:$('confirmed').checked});$('auto').onchange=()=>command({action:'auto',value:$('auto').checked});$('rate').oninput=()=>{$('speed').textContent=Number($('rate').value).toFixed(1)+'×';};$('rate').onchange=()=>command({action:'rate',value:Number($('rate').value)});$('native-voice').onchange=()=>command({action:'voice',value:Number($('native-voice').value)});$('preview-button').onclick=()=>run(()=>api.openPreview());
+const tick=()=>{$('clock').textContent=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());};tick();setInterval(tick,30000);
