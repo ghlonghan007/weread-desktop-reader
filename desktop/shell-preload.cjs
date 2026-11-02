@@ -4,6 +4,11 @@ contextBridge.exposeInMainWorld('reader',Object.freeze({
  openBook:url=>ipcRenderer.invoke('reader:open-book',url),
  navigate:command=>ipcRenderer.invoke('reader:navigate',command),
  openSpeechSettings:()=>ipcRenderer.invoke('reader:open-speech-settings'),
+ openPreview:()=>ipcRenderer.invoke('reader:open-preview'),
+ getContext:()=>ipcRenderer.invoke('reader:ui-context'),
+ panelCommand:command=>ipcRenderer.invoke('reader:panel-command',command),
+ onContext:callback=>{ipcRenderer.on('reader:ui-context',(_event,value)=>callback(value));},
+ onPanel:callback=>{ipcRenderer.on('reader:panel-state',(_event,value)=>callback(value));},
  onAudio:callback=>{ipcRenderer.on('reader:audio',(_event,command)=>callback(command));},
  audioComplete:result=>ipcRenderer.send('reader:audio-complete',result),
  onStatus:callback=>{ipcRenderer.on('reader:status',(_event,text)=>{if(typeof text==='string')callback(text);});}

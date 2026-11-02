@@ -5,7 +5,7 @@ const {SpeechSettings,synthesize302}=require('./cloud-speech.cjs');const {AudioC
 const {AudioPlayer}=require('./audio-player.cjs');const {SpeechSession}=require('./speech-session.cjs');const {createReadAhead}=require('./read-ahead.cjs');
 const {allowedURL,isBookURL}=require('./policy.cjs');const {cropRect,recognizePNG}=require('./ocr-service.cjs');const {reflow}=require('../extension/ocr-layout.js');
 const SAMPLE='你好，这是微信读书朗读器的三零二语音测试。后续页面会提前准备，音频在本机按段播放。';
-function installSpeechHost({app,win,view,readerSession,status}){
+function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{}}){
  const shellURL=pathToFileURL(path.join(__dirname,'shell.html')).href,settingsURL=pathToFileURL(path.join(__dirname,'settings.html')).href;
  const settings=new SpeechSettings({file:path.join(app.getPath('userData'),'speech-settings.json'),secure:safeStorage});
  const cacheDir=path.join(app.getPath('temp'),'WereadReaderPreview-audio-'+randomUUID()),cache=new AudioCache({dir:cacheDir});
@@ -63,6 +63,7 @@ function installSpeechHost({app,win,view,readerSession,status}){
  const synthesize=request=>synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
  const diagnostic=metrics=>{try{fs.writeFileSync(path.join(app.getPath('userData'),'cache-diagnostics.json'),JSON.stringify(metrics),{mode:0o600});}catch{}};
  const service=new SpeechSession({cache,settings,player,readAhead,status,synthesize,diagnostic});
+ const summary=()=>({rate:getRate(),cacheBytes:[...cache.entries.values()].reduce((sum,item)=>sum+item.bytes,0)});
  async function sample(){
   if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,model:config.model,voice:config.voice};
   await cache.ensure(identity,signal=>synthesize({...identity,apiKey:settings.getKey(),signal}));
@@ -70,7 +71,7 @@ function installSpeechHost({app,win,view,readerSession,status}){
  }
  function openSettings(){
   if(settingsWindow&&!settingsWindow.isDestroyed()){settingsWindow.show();settingsWindow.focus();return;}
-  settingsWindow=new BrowserWindow({parent:win,width:680,height:740,minWidth:540,minHeight:640,title:'语音设置',backgroundColor:'#f5f7fa',webPreferences:{preload:path.join(__dirname,'settings-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  settingsWindow=new BrowserWindow({parent:win,width:960,height:760,minWidth:760,minHeight:650,title:'语音设置',backgroundColor:'#f5f2ec',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset'}:{}),webPreferences:{preload:path.join(__dirname,'settings-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   settingsWindow.webContents.on('will-navigate',event=>event.preventDefault());settingsWindow.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   settingsWindow.on('closed',()=>settingsWindow=null);void settingsWindow.loadFile(path.join(__dirname,'settings.html'));
  }
@@ -78,10 +79,10 @@ function installSpeechHost({app,win,view,readerSession,status}){
  ipcMain.handle('reader:speech-settings',async(event,request)=>{
   if(!trustedSettings(event)||!request||typeof request.action!=='string')return {ok:false,error:'语音设置请求无效。'};
   try{
-   if(request.action==='get')return {ok:true,...settings.public()};
-   if(request.action==='save'){await settings.save(request);service.cancel();await cache.clear();notify();return {ok:true,...settings.public()};}
-   if(request.action==='clear-key'){await settings.clearKey();service.cancel();await cache.clear();notify();return {ok:true,...settings.public()};}
-   if(request.action==='clear-cache'){service.cancel();await cache.clear();notify();return {ok:true};}
+   if(request.action==='get')return {ok:true,...settings.public(),...summary()};
+   if(request.action==='save'){if(request.rate!==undefined&&(!Number.isFinite(request.rate)||request.rate<.5||request.rate>2))throw new Error('语速设置无效。');await settings.save(request);if(request.rate!==undefined)await setRate(request.rate);service.cancel();await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
+   if(request.action==='clear-key'){await settings.clearKey();service.cancel();await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
+   if(request.action==='clear-cache'){service.cancel();await cache.clear();notify();return {ok:true,...summary()};}
    if(request.action==='sample'){await sample();return {ok:true};}
    return {ok:false,error:'不支持的语音设置操作。'};
   }catch(error){return {ok:false,error:error.name==='AbortError'?'试听已停止。':error.message};}
@@ -113,6 +114,6 @@ function installSpeechHost({app,win,view,readerSession,status}){
  function clean(){preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech'])ipcMain.removeHandler(channel);}
- return {openSettings,dispose};
+ return {openSettings,dispose,stop(){if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();}};
 }
 module.exports={installSpeechHost};

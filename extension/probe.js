@@ -175,6 +175,7 @@
   globalThis.WeReadApplyPanel=async command=>{
    const actions={inspect:'inspect',start:'start',pause:'pause',resume:'resume',stop:'stop',sample:'sample','check-ahead':'check-ahead'};
    if(actions[command?.action])await $(actions[command.action]).onclick();
+   else if(command?.action==='confirm'&&command.value===true&&(!page||page.status!=='ready'||!matches(page,read())))invalidate('页面已变化，请重新检查正文。');
    else if(['confirm','auto'].includes(command?.action)&&typeof command.value==='boolean')$(command.action==='confirm'?'confirmed':'auto').checked=command.value;
    else if(command?.action==='rate'&&Number.isFinite(command.value)&&command.value>=.5&&command.value<=2){$('rate').value=String(command.value);$('rate').oninput();}
    else if(command?.action==='voice'&&voices[command.value])$('voice').value=String(command.value);

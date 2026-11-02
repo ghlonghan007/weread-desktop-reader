@@ -5,18 +5,28 @@ const {allowedURL,isBookURL}=require('./policy.cjs');
 const {cropRect,recognizePNG}=require('./ocr-service.cjs');
 const {createHash}=require('node:crypto');
 const {installSpeechHost}=require('./speech-host.cjs');
+const {readerBounds,ReaderLibrary}=require('./ui-state.cjs');const {installReaderUI}=require('./ui-host.cjs');
 const smoke=process.argv.includes('--smoke-test');
 if(smoke)app.setPath('userData',path.join(process.cwd(),'work/smoke-profile'));
 else app.setPath('userData',path.join(app.getPath('appData'),'WereadReaderPreview'));
 app.setName('微信读书朗读器 · 验证版');
 const shellPath=path.join(__dirname,'shell.html'),shellURL=pathToFileURL(shellPath).href;
-let win,view,speechHost,ocrBusy=false;
+const library=new ReaderLibrary(path.join(app.getPath('userData'),'reader-ui.json'));
+let win,view,speechHost,uiHost,previewWindow,previewSnapshot,ocrBusy=false,mode='home',loading=false,bookTitle='',layout=()=>{},rateAppliedURL='';
 function trusted(event){return win&&!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;}
 function status(text){if(win&&!win.isDestroyed())win.webContents.send('reader:status',text);}
+function context(){const wc=view?.webContents;return {...library.public(),mode,loading,bookTitle,url:wc&&!wc.isDestroyed()?wc.getURL():'',canBack:Boolean(wc?.navigationHistory.canGoBack()),canForward:Boolean(wc?.navigationHistory.canGoForward())};}
+function broadcast(){if(win&&!win.isDestroyed())win.webContents.send('reader:ui-context',context());}
+function closePreview(){previewSnapshot=null;if(previewWindow&&!previewWindow.isDestroyed())previewWindow.close();}
+function showHome(){speechHost?.stop();closePreview();uiHost?.clear();mode='home';loading=false;layout();broadcast();status('就绪 · 本机最近打开的书，登录请打开官方书架。');return true;}
+async function changeRate(rate,send=true){await library.setRate(rate);broadcast();if(send&&isBookURL(view?.webContents.getURL()))uiHost?.send({action:'rate',value:rate});}
+async function rememberBook(){const wc=view?.webContents;if(!wc||wc.isDestroyed()||!isBookURL(wc.getURL()))return;const pieces=wc.getTitle().replace(/\s*[-—|]\s*微信读书.*$/u,'').split(/\s+-\s+/u);if(!pieces[0]||pieces[0]==='微信读书')return;bookTitle=pieces[0].slice(0,200);try{await library.remember({url:wc.getURL(),title:bookTitle,author:(pieces[1]||'').slice(0,150)});broadcast();}catch{status('本机书籍记录未保存，可继续在当前书页阅读。');}}
 async function load(url){
+ speechHost?.stop();closePreview();uiHost?.clear();mode=isBookURL(url)?'reader':'official';loading=true;bookTitle='';layout();broadcast();
  status('正在打开官方页面…');
- try{await view.webContents.loadURL(url);status('在官方页面扫码登录，打开书后使用右下角朗读面板。');return true;}
+ try{await view.webContents.loadURL(url);status(isBookURL(url)?'书页已打开 · 点击底部“检查本页”，核对正文后朗读。':'请在官方页面登录或打开书籍。');return true;}
  catch{status('官方页面加载失败。请检查网络后点击刷新。');return false;}
+ finally{loading=false;broadcast();if(isBookURL(view.webContents.getURL()))try{uiHost?.send({action:'snapshot'});}catch{}}
 }
 ipcMain.handle('reader:ocr',async(event,request)=>{
  if(process.platform!=='darwin')return {ok:false,error:'本机 OCR 暂只支持 Mac 版。'};
@@ -45,22 +55,39 @@ ipcMain.handle('reader:open-book',async(event,url)=>{
 ipcMain.handle('reader:navigate',async(event,command)=>{
  if(!trusted(event))return false;
  const history=view.webContents.navigationHistory;
- if(command==='home')return load('https://weread.qq.com/');
+ if(command==='home')return showHome();
+ if(command==='official')return load('https://weread.qq.com/');
  if(command==='back'&&history.canGoBack())history.goBack();
+ else if(command==='back')return showHome();
  else if(command==='forward'&&history.canGoForward())history.goForward();
  else if(command==='reload')view.webContents.reload();
  return true;
+});
+ipcMain.handle('reader:open-preview',async event=>{
+ if(!trusted(event))return {ok:false,error:'预览请求无效。'};const current=uiHost?.current();
+ if(!current?.ready||!current.text)return {ok:false,error:'请先识别当前页正文。'};
+ if(previewWindow&&!previewWindow.isDestroyed()){previewWindow.show();previewWindow.focus();return {ok:true};}
+ previewSnapshot={url:current.url,text:current.text};
+ previewWindow=new BrowserWindow({parent:win,width:680,height:620,minWidth:500,minHeight:420,title:'本页文字预览',backgroundColor:'#f5f2ec',webPreferences:{preload:path.join(__dirname,'preview-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+ const owned=previewWindow;owned.webContents.on('will-navigate',event=>event.preventDefault());owned.webContents.setWindowOpenHandler(()=>({action:'deny'}));owned.on('closed',()=>{if(previewWindow===owned){previewWindow=null;previewSnapshot=null;}});
+ await owned.loadFile(path.join(__dirname,'preview.html'));if(previewSnapshot&&!owned.isDestroyed())owned.webContents.send('reader:preview-text',{text:previewSnapshot.text});return {ok:true};
+});
+ipcMain.handle('reader:confirm-preview',event=>{
+ const url=pathToFileURL(path.join(__dirname,'preview.html')).href,current=uiHost?.current();
+ if(!previewWindow||previewWindow.isDestroyed()||event.sender!==previewWindow.webContents||event.senderFrame!==previewWindow.webContents.mainFrame||event.senderFrame.url!==url||!previewSnapshot||!current?.ready||current.url!==previewSnapshot.url||current.text!==previewSnapshot.text)return {ok:false,error:'页面已变化，请重新识别后核对。'};
+ uiHost.send({action:'confirm',value:true});closePreview();return {ok:true};
 });
 async function createWindow(){
  const ses=session.fromPartition(smoke?'reader-smoke':'persist:weread-reader');
  ses.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
  ses.setPermissionCheckHandler(()=>false);
  ses.on('will-download',event=>event.preventDefault());
- win=new BrowserWindow({width:1280,height:900,minWidth:880,minHeight:650,title:'微信读书朗读器 · 验证版',backgroundColor:'#f5f7fa',
+ win=new BrowserWindow({width:1240,height:860,minWidth:980,minHeight:650,title:'微信读书朗读器',backgroundColor:'#f5f2ec',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset'}:{}),
   webPreferences:{preload:path.join(__dirname,'shell-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,autoplayPolicy:'no-user-gesture-required'}});
  view=new WebContentsView({webPreferences:{session:ses,preload:path.join(__dirname,'reader-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false}});
  win.contentView.addChildView(view);
- function resize(){const [width,height]=win.getContentSize();view.setBounds({x:0,y:130,width,height:Math.max(0,height-130)});}
+ function resize(){const [width,height]=win.getContentSize();view.setBounds(readerBounds({width,height},mode));view.setVisible(mode!=='home');}
+ layout=resize;
  resize();win.on('resize',resize);
  for(const event of ['will-navigate','will-redirect'])view.webContents.on(event,(e,url)=>{if(!allowedURL(url)){e.preventDefault();status('已停止离开微信读书的导航。');}});
  view.webContents.setWindowOpenHandler(({url})=>{if(allowedURL(url))void load(url);else status('该链接不在当前支持的官方站点范围内。');return {action:'deny'};});
@@ -69,8 +96,13 @@ async function createWindow(){
  win.webContents.on('will-navigate',event=>event.preventDefault());
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  const ownedView=view;
- speechHost=installSpeechHost({app,win,view,readerSession:ses,status});const ownedSpeech=speechHost;
- win.on('closed',()=>{ownedSpeech.dispose();if(!ownedView.webContents.isDestroyed())ownedView.webContents.close();win=null;view=null;speechHost=null;});
+ uiHost=installReaderUI({ipcMain,win,view,getContext:context,onRate:rate=>changeRate(rate,false),onPanel:state=>{if(previewSnapshot&&(!state?.ready||state.url!==previewSnapshot.url||state.text!==previewSnapshot.text))closePreview();if(state&&rateAppliedURL!==state.url){rateAppliedURL=state.url;uiHost.send({action:'rate',value:library.rate});}}});const ownedUI=uiHost;
+ speechHost=installSpeechHost({app,win,view,readerSession:ses,status,getRate:()=>library.rate,setRate:changeRate});const ownedSpeech=speechHost;
+ view.webContents.on('did-navigate',(_event,url)=>{mode=isBookURL(url)?'reader':'official';uiHost.clear();layout();broadcast();});
+ view.webContents.on('did-navigate-in-page',(_event,url,isMain)=>{if(isMain){mode=isBookURL(url)?'reader':'official';layout();broadcast();void rememberBook();}});
+ view.webContents.on('did-finish-load',()=>{loading=false;mode=isBookURL(view.webContents.getURL())?'reader':'official';layout();broadcast();void rememberBook();});
+ view.webContents.on('page-title-updated',()=>void rememberBook());
+ win.on('closed',()=>{closePreview();ownedUI.dispose();ownedSpeech.dispose();if(!ownedView.webContents.isDestroyed())ownedView.webContents.close();win=null;view=null;speechHost=null;uiHost=null;});
  await win.loadFile(shellPath);
  if(smoke){
   await view.webContents.loadFile(path.join(__dirname,'welcome.html'));
@@ -79,12 +111,12 @@ async function createWindow(){
   if(!prefs.sandbox||!prefs.contextIsolation||prefs.nodeIntegration)throw new Error('unsafe reader preferences');
   console.log('Desktop startup smoke passed (local files only; no login or TTS validation).');app.quit();return;
  }
- await load('https://weread.qq.com/');
+ broadcast();status('就绪 · 打开官方书架，或粘贴书页链接。');
 }
 app.whenReady().then(()=>{
  Menu.setApplicationMenu(Menu.buildFromTemplate([
   ...(process.platform==='darwin'?[{role:'appMenu'}]:[]),{role:'editMenu'},
-  {label:'阅读',submenu:[{label:'我的书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'语音设置 / 302',click:()=>speechHost?.openSettings()},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>view?.webContents.reload()}]},
+  {label:'阅读',submenu:[{label:'最近打开的书',click:()=>showHome()},{label:'官方书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'语音设置',click:()=>speechHost?.openSettings()},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>view?.webContents.reload()}]},
   {role:'windowMenu'}
  ]));
  return createWindow();

@@ -6,5 +6,6 @@ fs.writeFileSync(path.join(root,'desktop','reader-preload.cjs'),`// Generated; n
 // Keep the notification in the isolated world; it is never exposed through contextBridge.
 const readerPreload=path.join(root,'desktop','reader-preload.cjs');
 fs.writeFileSync(readerPreload,fs.readFileSync(readerPreload,'utf8').replace("nativeIPC.on('reader:speech-settings-changed',()=>globalThis.WeReadSpeechSettingsChanged?.());","nativeIPC.on('reader:speech-settings-changed',()=>globalThis.WeReadSpeechSettingsChanged?.());\nnativeIPC.on('reader:speech-stopped',()=>globalThis.WeReadSpeechStopped?.());"));
+fs.writeFileSync(readerPreload,fs.readFileSync(readerPreload,'utf8').replace("if(nativeIPC){", "if(nativeIPC){\nglobalThis.WeReadPublishPanel=state=>nativeIPC.send('reader:panel-state',state);\nnativeIPC.on('reader:panel-command',(_event,command)=>{void globalThis.WeReadApplyPanel?.(command);});"));
 const adapter=fs.readFileSync(path.join(root,'extension','adapter.js'),'utf8'),prefetch=fs.readFileSync(path.join(root,'extension','prefetch.js'),'utf8');
 fs.writeFileSync(path.join(root,'desktop','prefetch-preload.cjs'),`// Generated isolated background reader; no page bridge.\n(()=>{const module=undefined;const nativeIPC=require('electron').ipcRenderer;\n${adapter}\n${prefetch}\n})();\n`);
