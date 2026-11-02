@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('node:fs');const vm=require('node:vm');const {parseHTML}=require('linkedom');
-function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR,nativeSpeech}={}){
+function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR,nativeSpeech,nativePublish}={}){
  const {document,HTMLElement}=parseHTML(html||'<html><body><main class="readerChapterContent">第一句。第二句。</main><button class="readerFooter_button">下一页</button></body></html>');
  HTMLElement.prototype.getClientRects=()=>[{}];
  HTMLElement.prototype.getBoundingClientRect=()=>({x:0,y:0,width:800,height:600});
@@ -10,7 +10,7 @@ function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR,nati
  const synth={paused:false,getVoices:()=>[{lang:'zh-CN',name:'本地测试声',localService:true}],addEventListener(){},
   cancel(){},pause(){this.paused=true;},resume(){this.paused=false;},speak(u){spoken.push(u);}};
  const events={};
- const context={WeReadNativeOCR:nativeOCR,WeReadNativeSpeech:nativeSpeech,document,location:{origin,pathname:'/web/reader/test',href:'https://weread.qq.com/web/reader/test'},
+ const context={WeReadNativeOCR:nativeOCR,WeReadNativeSpeech:nativeSpeech,WeReadPublishPanel:nativePublish,document,location:{origin,pathname:'/web/reader/test',href:'https://weread.qq.com/web/reader/test'},
   window:{speechSynthesis:synth,requestAnimationFrame:fn=>fn(),addEventListener(name,callback){events[name]=callback;}},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
   MutationObserver:class{observe(){} disconnect(){}},getComputedStyle:()=>({display:'block',visibility:'visible'}),
   Date:{now:()=>time},setTimeout:fn=>{timers.push(fn);return fn;},clearTimeout:fn=>{timers=timers.filter(x=>x!==fn);}};
@@ -110,4 +110,19 @@ test('画布页的无语义篇名不能跳过 OCR，朗读只使用确认后的�
  assert.match(h.panel.getElementById('preview').value,/第一段正文/);assert.match(h.panel.getElementById('preview').value,/不应只读篇名/);
  assert.equal(h.panel.getElementById('confirmed').checked,false);assert.equal(h.spoken.length,0);
  h.panel.getElementById('confirmed').checked=true;h.click('start');assert.equal(h.spoken[0].text,'这是画布上的第一段正文。');
+});
+
+test('桌面底部控制可识别、确认、播放和停止，网页不获得设置密钥',async()=>{
+ const updates=[];const h=setup({nativePublish:value=>updates.push(value)});
+ assert.equal(typeof h.context.WeReadApplyPanel,'function');
+ await h.context.WeReadApplyPanel({action:'inspect'});assert.equal(updates.at(-1).ready,true);assert.equal(updates.at(-1).confirmed,false);
+ await h.context.WeReadApplyPanel({action:'confirm',value:true});await h.context.WeReadApplyPanel({action:'start'});assert.equal(h.spoken.length,1);
+ await h.context.WeReadApplyPanel({action:'pause'});assert.equal(updates.at(-1).state,'paused');
+ await h.context.WeReadApplyPanel({action:'resume'});await h.context.WeReadApplyPanel({action:'stop'});assert.equal(updates.at(-1).state,'idle');
+ assert.equal(h.document.getElementById('weread-narration-probe').style.display,'none');assert.equal(h.context.window.reader,undefined);
+});
+test('页面变化后底部控制收到清空的正文与确认，旧预览不能继续播放',async()=>{
+ const updates=[];const h=setup({nativePublish:value=>updates.push(value)});await h.context.WeReadApplyPanel({action:'inspect'});await h.context.WeReadApplyPanel({action:'confirm',value:true});
+ const event=h.document.createEvent('Event');event.initEvent('click',true,true);Object.defineProperty(event,'isTrusted',{value:true});h.document.dispatchEvent(event);
+ assert.equal(updates.at(-1).text,'');assert.equal(updates.at(-1).confirmed,false);assert.equal(updates.at(-1).ready,false);
 });

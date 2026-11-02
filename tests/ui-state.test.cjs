@@ -1,0 +1,28 @@
+'use strict';
+const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs/promises');const os=require('node:os');const path=require('node:path');
+test('书页区域给顶部工具栏、底部播放台和状态栏留出空间',()=>{
+ const {readerBounds}=require('../desktop/ui-state.cjs');
+ for(const width of [980,1240,1600])for(const height of [650,860,1000]){
+  const r=readerBounds({width,height},'reader');assert.equal(r.x,0);assert.equal(r.width,width);assert.ok(r.y>=120);assert.ok(r.y+r.height<=height-180);assert.ok(r.height>=250);
+  const official=readerBounds({width,height},'official');assert.ok(official.height>r.height);
+ }
+});
+test('控制命令只允许固定动作及有界值，拒绝任意代码和非法语速',()=>{
+ const {panelCommand}=require('../desktop/ui-state.cjs');
+ assert.deepEqual(panelCommand({action:'confirm',value:true}),{action:'confirm',value:true});
+ assert.deepEqual(panelCommand({action:'rate',value:1.2}),{action:'rate',value:1.2});
+ for(const c of [{action:'eval',value:'private'},{action:'rate',value:99},{action:'confirm',value:'true'},{action:'voice',value:Infinity}])assert.throws(()=>panelCommand(c));
+});
+test('正文状态白名单不转发密钥，正文和声音数量有上限',()=>{
+ const {panelState}=require('../desktop/ui-state.cjs');const value=panelState({url:'https://weread.qq.com/web/reader/test',state:'idle',ready:true,text:'测试正文。',status:'已识别',confirmed:false,apiKey:'private-test',voices:[{name:'本机中文声音',local:true}]});
+ assert.equal(value.text,'测试正文。');assert.equal(JSON.stringify(value).includes('private-test'),false);
+ assert.throws(()=>panelState({url:'https://example.com',text:'正文'}));assert.throws(()=>panelState({url:'https://weread.qq.com/web/reader/test',text:'文'.repeat(50001)}));
+});
+test('最近书籍仅保存有界元数据和语速，不保存正文或伪造阅读百分比',async(t)=>{
+ const {ReaderLibrary}=require('../desktop/ui-state.cjs');const dir=await fs.mkdtemp(path.join(os.tmpdir(),'reader-library-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));const file=path.join(dir,'ui.json'),library=new ReaderLibrary(file);
+ for(let i=0;i<15;i++)await library.remember({url:'https://weread.qq.com/web/reader/b'+i,title:'测试书'+i,author:'作者',text:'private-body',progress:37});
+ assert.equal(library.public().books.length,12);await library.setRate(1.3);
+ const raw=await fs.readFile(file,'utf8');assert.equal(/private-body|progress/.test(raw),false);
+ const reopened=new ReaderLibrary(file);assert.equal(reopened.public().rate,1.3);assert.equal(reopened.public().books[0].title,'测试书14');
+ await assert.rejects(library.remember({url:'file:///secret',title:'invalid'}));
+});
