@@ -8,7 +8,7 @@
  }
  function control(line){
   const label=line.text.normalize('NFKC');
-  if(controls.test(label)||/^[<‹«❮←>›»❯→\s]*(上一页|下一页|上一章|下一章)[<‹«❮←>›»❯→\s]*$/u.test(label))return true;
+  if(controls.test(label)||/^[<‹«〈❮←>›»〉❯→\s]*(上一页|下一页|上一章|下一章)[<‹«〈❮←>›»〉❯→\s]*$/u.test(label))return true;
   if(/^第?\s*\d+\s*页(?:\s*[\/／]\s*(?:共\s*)?\d+\s*页?)?$/u.test(line.text))return true;
   // Bare numbers and fractions are meaningful in body text, so remove only at page edges.
   return (line.y+line.height<=.12||line.y>=.92)&&/^\d+(?:\s*[\/／]\s*\d+)?$/u.test(line.text);
@@ -39,8 +39,9 @@
   const normalize=text=>typeof text==='string'?text.normalize('NFKC').replace(/\s/gu,''):'';
   const title=normalize(chapter);if(!title||title.length>200)return lines;
   return lines.filter(caption=>{
-   if(caption.y<.65||normalize(caption.text)!==title)return true;
-   const larger=sorted(lines.filter(line=>line!==caption&&line.y+line.height<=caption.y&&line.height>=caption.height*1.4&&Math.abs(line.x-caption.x)<.15));
+   const label=normalize(caption.text),similar=label===title||(title.length>=4&&label.length===title.length&&[...title].filter((char,i)=>char!==label[i]).length===1);
+   if(caption.y<.65||!similar)return true;
+   const larger=sorted(lines.filter(line=>line!==caption&&line.y+line.height<=caption.y&&line.height>=caption.height*1.4&&Math.abs(line.x-caption.x)<.35));
    for(let i=0;i<larger.length;i++){
     let joined='';for(let j=i;j<Math.min(i+3,larger.length);j++){joined+=normalize(larger[j].text);if(joined===title)return false;if(!title.startsWith(joined))break;}
    }
