@@ -35,9 +35,21 @@
   }
   return best;
  }
- function reflow(input){
+ function withoutRunningCaption(lines,chapter){
+  const normalize=text=>typeof text==='string'?text.normalize('NFKC').replace(/\s/gu,''):'';
+  const title=normalize(chapter);if(!title||title.length>200)return lines;
+  return lines.filter(caption=>{
+   if(caption.y<.65||normalize(caption.text)!==title)return true;
+   const larger=sorted(lines.filter(line=>line!==caption&&line.y+line.height<=caption.y&&line.height>=caption.height*1.4&&Math.abs(line.x-caption.x)<.15));
+   for(let i=0;i<larger.length;i++){
+    let joined='';for(let j=i;j<Math.min(i+3,larger.length);j++){joined+=normalize(larger[j].text);if(joined===title)return false;if(!title.startsWith(joined))break;}
+   }
+   return true;
+  });
+ }
+ function reflow(input,{chapter}={}){
   if(!Array.isArray(input))return '';
-  const lines=input.filter(valid).map((line,order)=>({...line,text:line.text.trim(),order})).filter(line=>!control(line));
+  const lines=withoutRunningCaption(input.filter(valid).map((line,order)=>({...line,text:line.text.trim(),order})).filter(line=>!control(line)),chapter);
   const layout=columns(lines);
   if(!layout)return sorted(lines).map(line=>line.text).join('\n');
   const output=[];let left=layout.left,right=layout.right;

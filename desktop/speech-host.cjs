@@ -51,7 +51,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
     if(worker.isDestroyed()||worker.webContents.getURL()!==url)throw new Error('后台页面已变化。');
     const hash=createHash('sha256').update(png).digest('hex'),check=await worker.webContents.capturePage(rect,{stayHidden:true,stayAwake:true});
     if(createHash('sha256').update(check.toPNG()).digest('hex')!==hash)return {...result,status:'loading'};
-    const text=reflow(lines);
+    const text=reflow(lines,{chapter:result.chapter});
     if(text&&!/^第[零〇一二三四五六七八九十百千万两0-9]+[章节回卷部篇集]$/u.test(text))return {...result,status:'ready',text,hash};
    }
    return result;

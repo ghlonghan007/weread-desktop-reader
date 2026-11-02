@@ -39,7 +39,7 @@
    host.style.visibility='hidden';
    await new Promise(resolve=>{const timer=setTimeout(resolve,150);window.requestAnimationFrame?.(()=>window.requestAnimationFrame(()=>{clearTimeout(timer);resolve();}));});
    if(token!==engine.generation)return null;
-   const box=WeReadAdapter.ocrRect(base.root,visible);
+   const box=base.root.getBoundingClientRect();
    return await globalThis.WeReadNativeOCR({url:base.url,verify,rect:{x:box.x,y:box.y,width:box.width,height:box.height}});
   }finally{host.style.visibility=oldVisibility;}
  }
@@ -51,7 +51,7 @@
   const check=await captureNative(base,token,true);
   if(token!==engine.generation||read().key!==base.key)return null;
   if(!check?.ok||check.hash!==result.hash)throw new Error('书页画面已变化，请等页面稳定后重新检查。');
-  const text=WeReadOCRLayout.reflow(result.lines);
+  const text=WeReadOCRLayout.reflow(result.lines,{chapter:(document.title||'').split(/\s+-\s+/u)[1]||''});
   if(!text||/^第[零〇一二三四五六七八九十百千万两0-9]+[章节回卷部篇集]$/u.test(text))throw new Error('没有识别到正文，请确认书页已加载且正文在窗口内。');
   return {...base,status:'ready',text,source:'ocr',hash:result.hash};
  }

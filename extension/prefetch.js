@@ -11,8 +11,8 @@
    if(request.action==='next'){
     if(result.status==='blocked'||!result.next)throw new Error();result.next.click();response={...response,advanced:true};
    }else{
-    const box=WeReadAdapter.ocrRect(result.root,visible);
-    response={status:result.status,url:location.href,text:result.text,nextFound:result.nextFound,rect:box?{x:box.x,y:box.y,width:box.width,height:box.height}:null};
+    const box=result.root?.getBoundingClientRect();
+    response={chapter:(document.title||'').split(/\s+-\s+/u)[1]?.slice(0,200)||'',status:result.status,url:location.href,text:result.text,nextFound:result.nextFound,rect:box?{x:box.x,y:box.y,width:box.width,height:box.height}:null};
    }
   }catch{response={...response,status:'blocked'};}
   nativeIPC.send('reader:prefetch-response',{nonce:request.nonce,response});
