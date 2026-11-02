@@ -13,7 +13,7 @@ test('最近书籍来自实际状态，标题以文本显示且可重新打开',
  assert.equal(h.document.querySelector('[onerror]'),null);assert.match(h.document.getElementById('books').textContent,/测试作者/);assert.equal(h.document.querySelectorAll('.book-card').length,1);
  await h.document.querySelector('.book-card').onclick();assert.equal(h.calls.at(-1).url,'https://weread.qq.com/web/reader/test');
 });
-async function settings(hasKey=true){const {document}=parseHTML(fs.readFileSync('desktop/settings.html','utf8'));for(const select of document.querySelectorAll('select'))Object.defineProperty(select,'value',{value:select.querySelector('option')?.getAttribute('value')||'',writable:true});const calls=[];let saved={engine:'302',model:'gemini-3.8-flash-tts',voice:'Kore',hasKey,rate:1,cacheBytes:0};const window={speechSettings:{request:async request=>{calls.push(request);if(request.action==='save')saved={...saved,...request,hasKey:hasKey||!!request.apiKey};return {ok:true,...saved};}}};vm.runInNewContext(fs.readFileSync('desktop/settings.js','utf8'),{window,document,Intl,Date});await new Promise(r=>setImmediate(r));return {document,calls};}
+async function settings(hasKey=true,systemSpeech){const {document}=parseHTML(fs.readFileSync('desktop/settings.html','utf8'));for(const select of document.querySelectorAll('select'))Object.defineProperty(select,'value',{value:select.querySelector('option')?.getAttribute('value')||'',writable:true});const calls=[];let saved={engine:'302',model:'gemini-3.8-flash-tts',voice:'Kore',hasKey,rate:1,cacheBytes:0};const window={speechSynthesis:systemSpeech,speechSettings:{request:async request=>{calls.push(request);if(request.action==='save')saved={...saved,...request,hasKey:hasKey||!!request.apiKey};return {ok:true,...saved};}}};vm.runInNewContext(fs.readFileSync('desktop/settings.js','utf8'),{window,document,Intl,Date,SpeechSynthesisUtterance:class{constructor(text){this.text=text;}}});await new Promise(r=>setImmediate(r));return {document,calls};}
 test('浅色语音预设会配对模型与音色，保存时不会把已有密钥回填',async()=>{
  const h=await settings();const preset=h.document.getElementById('preset');assert.ok(preset);assert.equal(preset.value,'gemini-3.8-flash-tts');assert.equal(h.document.getElementById('key').value,'');
  preset.value='doubao';preset.onchange();await h.document.getElementById('settings').onsubmit({preventDefault(){},submitter:h.document.getElementById('save')});
@@ -21,4 +21,8 @@ test('浅色语音预设会配对模型与音色，保存时不会把已有密�
 });
 test('未配置密钥时试听明确阻止，不发送计费 sample 请求',async()=>{
  const h=await settings(false);await h.document.getElementById('sample').onclick();assert.equal(h.calls.some(c=>c.action==='sample'),false);assert.match(h.document.getElementById('status').textContent,/密钥|API Key/);
+});
+
+test('系统声音试听使用本机语音，不发送云端计费请求',async()=>{
+ const spoken=[];const synth={getVoices:()=>[{lang:'zh-CN',name:'本机测试声',localService:true}],cancel(){},resume(){},speak(u){spoken.push(u);queueMicrotask(()=>u.onend());}};const h=await settings(true,synth);h.document.getElementById('engine-system').onchange();await h.document.getElementById('sample').onclick();assert.equal(spoken.length,1);assert.equal(h.calls.some(c=>c.action==='sample'),false);assert.match(h.document.getElementById('status').textContent,/试听播放完成/);
 });
