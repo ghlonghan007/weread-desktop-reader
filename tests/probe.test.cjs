@@ -129,14 +129,13 @@ test('页面变化后底部控制收到清空的正文与确认，旧预览不�
 test('底部确认命令遇到已变化的正文时清除旧预览，不确认旧页',async()=>{
  const updates=[];const h=setup({nativePublish:v=>updates.push(v)});await h.context.WeReadApplyPanel({action:'inspect'});h.document.querySelector('main').textContent='更新后的另一页。';await h.context.WeReadApplyPanel({action:'confirm',value:true});assert.equal(updates.at(-1).confirmed,false);assert.equal(updates.at(-1).text,'');
 });
-test('画布与标题导航分层时只截取正文画布范围',async()=>{
+test('文字与画布混排时保留共同书页范围，避免漏掉画布外正文',async()=>{
  const rectangles=[];const h=setup({html:'<html><body><main><div class="readerChapterContent">测试篇名</div><canvas></canvas><button>下一页</button></main></body></html>',nativeOCR:async request=>{rectangles.push(request.rect);return {ok:true,hash:'page',lines:[{text:'这是正文。',x:.1,y:.8,width:.6,height:.05}]};}});
  h.document.querySelector('canvas').getBoundingClientRect=()=>({x:100,y:80,width:600,height:400});await h.click('inspect');
- assert.deepEqual(JSON.parse(JSON.stringify(rectangles[0])),{x:100,y:80,width:600,height:400});assert.deepEqual(rectangles[1],rectangles[0]);assert.match(h.panel.getElementById('preview').value,/这是正文/);
+ assert.deepEqual(JSON.parse(JSON.stringify(rectangles[0])),{x:0,y:0,width:800,height:600});assert.deepEqual(rectangles[1],rectangles[0]);assert.match(h.panel.getElementById('preview').value,/这是正文/);
 });
 
-test('精确匹配当前章名的顶部小标题不重复进入画布正文截图',async()=>{
- const rectangles=[];const h=setup({html:'<html><head><title>测试书 - 自序 开始 - 作者 - 微信读书</title></head><body><main><div class="readerChapterContent">自序 开始</div><canvas></canvas><button>下一页</button></main></body></html>',nativeOCR:async request=>{rectangles.push(request.rect);return {ok:true,hash:'page',lines:[{text:'自序 开始。正文。',x:.1,y:.8,width:.6,height:.05}]};}});
- h.document.querySelector('canvas').getBoundingClientRect=()=>({x:100,y:60,width:600,height:400});h.document.querySelector('.readerChapterContent').getBoundingClientRect=()=>({x:100,y:80,width:600,height:18});await h.click('inspect');
- assert.deepEqual(JSON.parse(JSON.stringify(rectangles[0])),{x:100,y:98,width:600,height:362});
+test('顶部小型章名与正文大标题重复时只保留正文标题',async()=>{
+ const h=setup({html:'<html><head><title>测试书 - 自序 开始 - 作者 - 微信读书</title></head><body><main class="readerChapterContent"><canvas></canvas></main></body></html>',nativeOCR:async()=>({ok:true,hash:'page',lines:[{text:'自序 开始',x:.1,y:.92,width:.4,height:.025},{text:'自序 开始',x:.1,y:.7,width:.6,height:.06},{text:'这是正文。',x:.1,y:.4,width:.6,height:.04}]})});
+ await h.click('inspect');assert.equal(h.panel.getElementById('preview').value,'自序 开始\n这是正文。');
 });
