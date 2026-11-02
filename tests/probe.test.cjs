@@ -129,3 +129,8 @@ test('页面变化后底部控制收到清空的正文与确认，旧预览不�
 test('底部确认命令遇到已变化的正文时清除旧预览，不确认旧页',async()=>{
  const updates=[];const h=setup({nativePublish:v=>updates.push(v)});await h.context.WeReadApplyPanel({action:'inspect'});h.document.querySelector('main').textContent='更新后的另一页。';await h.context.WeReadApplyPanel({action:'confirm',value:true});assert.equal(updates.at(-1).confirmed,false);assert.equal(updates.at(-1).text,'');
 });
+test('画布与标题导航分层时只截取正文画布范围',async()=>{
+ const rectangles=[];const h=setup({html:'<html><body><main><div class="readerChapterContent">测试篇名</div><canvas></canvas><button>下一页</button></main></body></html>',nativeOCR:async request=>{rectangles.push(request.rect);return {ok:true,hash:'page',lines:[{text:'这是正文。',x:.1,y:.8,width:.6,height:.05}]};}});
+ h.document.querySelector('canvas').getBoundingClientRect=()=>({x:100,y:80,width:600,height:400});await h.click('inspect');
+ assert.deepEqual(JSON.parse(JSON.stringify(rectangles[0])),{x:100,y:80,width:600,height:400});assert.deepEqual(rectangles[1],rectangles[0]);assert.match(h.panel.getElementById('preview').value,/这是正文/);
+});
