@@ -31,3 +31,11 @@ test('最近记录去掉链接查询和片段，避免保存附带的私密参�
  const {ReaderLibrary}=require('../desktop/ui-state.cjs');const dir=await fs.mkdtemp(path.join(os.tmpdir(),'reader-url-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));const library=new ReaderLibrary(path.join(dir,'ui.json'));
  await library.remember({url:'https://weread.qq.com/web/reader/test?token=private-query#private-fragment',title:'测试书'});assert.equal(library.public().books[0].url,'https://weread.qq.com/web/reader/test');
 });
+
+test('最近记录从含章节的网页标题提取真实作者，并跳过错误页',()=>{
+ const {bookMetadata}=require('../desktop/ui-state.cjs');
+ assert.deepEqual(bookMetadata('测试书 - 自序 - 测试作者 - 微信读书'),{title:'测试书',author:'测试作者'});
+ assert.deepEqual(bookMetadata('测试书 - 测试作者 - 微信读书'),{title:'测试书',author:'测试作者'});
+ assert.deepEqual(bookMetadata('测试书 - 微信读书'),{title:'测试书',author:''});
+ for(const value of ['404 Not Found','403 Forbidden','微信读书',''])assert.equal(bookMetadata(value),null);
+});
