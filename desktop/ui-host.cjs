@@ -1,0 +1,15 @@
+'use strict';
+const path=require('node:path');const {pathToFileURL}=require('node:url');const {panelCommand,panelState}=require('./ui-state.cjs');const {isBookURL}=require('./policy.cjs');
+function installReaderUI({ipcMain,win,view,getContext,onPanel=()=>{},onRate=()=>{}}){
+ const shellURL=pathToFileURL(path.join(__dirname,'shell.html')).href;let current=null,disposed=false;
+ const trustedShell=event=>!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;
+ const trustedReader=(event,payload)=>!view.webContents.isDestroyed()&&event.sender===view.webContents&&event.senderFrame===view.webContents.mainFrame&&isBookURL(event.senderFrame.url)&&payload?.url===event.senderFrame.url;
+ function send(command){if(view.webContents.isDestroyed()||!isBookURL(view.webContents.getURL()))throw new Error('请先打开微信读书书页。');view.webContents.send('reader:panel-command',panelCommand(command));}
+ function clear(){current=null;if(!win.isDestroyed())win.webContents.send('reader:panel-state',null);onPanel(null);}
+ function receive(event,payload){if(!trustedReader(event,payload))return;try{current=panelState(payload);if(!win.isDestroyed())win.webContents.send('reader:panel-state',current);onPanel(current);}catch{}}
+ ipcMain.on('reader:panel-state',receive);
+ ipcMain.handle('reader:ui-context',event=>trustedShell(event)?{ok:true,...getContext(),panel:current}:{ok:false,error:'界面请求无效。'});
+ ipcMain.handle('reader:panel-command',async(event,request)=>{if(!trustedShell(event))return {ok:false,error:'控制请求无效。'};try{const command=panelCommand(request);if(command.action==='rate')await onRate(command.value);send(command);return {ok:true};}catch(error){return {ok:false,error:error.message};}});
+ return {current:()=>current,send,clear,dispose(){if(disposed)return;disposed=true;ipcMain.removeListener('reader:panel-state',receive);for(const name of ['reader:ui-context','reader:panel-command'])ipcMain.removeHandler(name);current=null;}};
+}
+module.exports={installReaderUI};

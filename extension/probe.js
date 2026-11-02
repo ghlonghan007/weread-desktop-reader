@@ -18,8 +18,9 @@
  <small>识别不到文字时不会翻页。最小化、跨章及页面适配尚待实测。</small></section>`;
  document.documentElement.append(host);
  const $=id=>ui.getElementById(id),synth=window.speechSynthesis;
- const engine=new WeReadCore.Playback();let page=null,voices=[],active=null,turnTimer=null,cloud=false,speechReady=Promise.resolve();
- const status=s=>{$('status').textContent=s;};
+ const engine=new WeReadCore.Playback();let page=null,voices=[],active=null,turnTimer=null,cloud=false,speechReady=Promise.resolve(),speechConfig={};
+ function publish(){if(!globalThis.WeReadPublishPanel)return;globalThis.WeReadPublishPanel({url:location.href,state:engine.state,ready:page?.status==='ready',text:page?.status==='ready'?page.text:'',status:$('status').textContent,confirmed:$('confirmed').checked===true,source:page?.source||'dom',cloud,hasKey:speechConfig.hasKey===true,model:speechConfig.model||'',voice:speechConfig.voice||'',rate:Number($('rate').value),auto:$('auto').checked===true,nextFound:page?.nextFound===true,index:engine.index,count:engine.sentences.length,voiceIndex:Number($('voice').value)||0,voices:voices.map(v=>({name:v.name,local:v.localService===true}))});}
+ const status=s=>{$('status').textContent=s;publish();};
  const visible=el=>{
   if(el.closest('#weread-narration-probe,[hidden],[aria-hidden="true"]'))return false;
   const css=getComputedStyle(el);return css.display!=='none'&&css.visibility!=='hidden'&&el.getClientRects().length>0;
@@ -31,7 +32,7 @@
  };
  const same=(a,b)=>a&&b&&a.url===b.url&&a.text===b.text&&a.status===b.status;
  const matches=(old,now)=>old?.source==='ocr'?old.key===now.key&&now.status!=='blocked':same(old,now);
- function invalidate(message){cancel(message);page=null;$('confirmed').checked=false;}
+ function invalidate(message){page=null;$('confirmed').checked=false;cancel(message);}
  async function captureNative(base,token,verify=false){
   const oldVisibility=host.style.visibility;
   try{
@@ -55,10 +56,10 @@
   return {...base,status:'ready',text,source:'ocr',hash:result.hash};
  }
  function native(request){return globalThis.WeReadNativeSpeech({...request,url:location.href});}
- function cancel(message,notifyNative=true){engine.stop();clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);}
+ function cancel(message,notifyNative=true){engine.stop();clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);else publish();}
  function loadSpeech(){
   if(!globalThis.WeReadNativeSpeech)return;
-  speechReady=native({action:'status'}).then(result=>{cloud=result?.engine==='302';$('backend').textContent=cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
+  speechReady=native({action:'status'}).then(result=>{speechConfig=result||{};cloud=result?.engine==='302';$('backend').textContent=cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;publish();}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
  }
  globalThis.WeReadSpeechSettingsChanged=()=>{invalidate('语音设置已变化，请重新检查正文。');loadSpeech();};
  globalThis.WeReadSpeechStopped=()=>cancel('当前朗读已停止。',false);
@@ -81,6 +82,7 @@
   $('voice').replaceChildren();
   voices.forEach((v,i)=>{const opt=document.createElement('option');opt.value=String(i);opt.textContent=`${v.name}${v.localService?'（本机）':'（联网）'}`;$('voice').append(opt);});
   if(voices[Number(previous)])$('voice').value=previous;
+  publish();
  }
  function utter(text,done,token,index){
   if(cloud){
@@ -166,9 +168,21 @@
  $('resume').onclick=()=>{const r=engine.resume();if(cloud&&r!=='ignore')void native({action:'resume'}).catch(()=>{});if(r==='resume'){if(!cloud)synth.resume();status('继续朗读');}else action(r);};
  $('stop').onclick=()=>cancel('已停止');
  $('sample').onclick=()=>{cancel();const token=engine.generation;if(cloud){status('302 正在生成试听音频…');void native({action:'sample',rate:Number($('rate').value)}).then(result=>{if(token===engine.generation)status(result.ok?'试听完成':result.error);}).catch(()=>{if(token===engine.generation)status('试听失败，请检查语音设置。');});}else utter('你好，这是微信读书朗读声音测试。',()=>status('试听完成'),token,engine.index);};
- $('rate').oninput=()=>{$('speed').textContent=Number($('rate').value).toFixed(1)+'×';};
+ $('rate').oninput=()=>{$('speed').textContent=Number($('rate').value).toFixed(1)+'×';publish();};
+ $('confirmed').onchange=publish;$('auto').onchange=publish;$('voice').onchange=publish;
+ if(globalThis.WeReadPublishPanel){
+  host.style.display='none';
+  globalThis.WeReadApplyPanel=async command=>{
+   const actions={inspect:'inspect',start:'start',pause:'pause',resume:'resume',stop:'stop',sample:'sample','check-ahead':'check-ahead'};
+   if(actions[command?.action])await $(actions[command.action]).onclick();
+   else if(['confirm','auto'].includes(command?.action)&&typeof command.value==='boolean')$(command.action==='confirm'?'confirmed':'auto').checked=command.value;
+   else if(command?.action==='rate'&&Number.isFinite(command.value)&&command.value>=.5&&command.value<=2){$('rate').value=String(command.value);$('rate').oninput();}
+   else if(command?.action==='voice'&&voices[command.value])$('voice').value=String(command.value);
+   publish();
+  };
+ }
  // Cancel before the site's handlers can turn a page. Panel actions are inside the shadow tree.
- document.addEventListener('click',e=>{if(e.isTrusted&&!e.composedPath().includes(host)&&(page?.source==='ocr'||['speaking','paused','turning','extracting'].includes(engine.state)))invalidate('页面操作已停止朗读，请重新检查。');},true);
+ document.addEventListener('click',e=>{if(e.isTrusted&&!e.composedPath().includes(host)&&(page||['speaking','paused','turning','extracting'].includes(engine.state)))invalidate('页面操作已停止朗读，请重新检查。');},true);
  document.addEventListener('keydown',e=>{if(!e.composedPath().includes(host)&&['ArrowLeft','ArrowRight','PageDown','PageUp',' '].includes(e.key))invalidate('键盘导航已停止朗读，请重新检查。');},true);
  const observer=new MutationObserver(()=>{
   if(['speaking','paused'].includes(engine.state)&&!matches(page,read()))invalidate('正文或访问状态发生变化，请重新检查。');
