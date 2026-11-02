@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id),api=window.reader;let context={mode:'home',books:[],rate:1,loading:false},panel=null;
-const colors=['#b99073','#627b86','#90a2b4','#a9b69c','#818b9f','#bba77e','#b2a6c6','#9db6b1','#94675f','#717e6f','#cfba76','#8194a1'];
+const colors=['#c98f6a','#5e7a8a','#8fa6b8','#a8b89a','#7d8ba1','#c4a77d','#b8a6c9','#9ab8b2','#a1665e','#6b7d6b','#d4b86a','#7a8e9e'];
 function status(text){$('status').textContent=text;$('status').title=text;}
 async function run(task){try{const result=await task();if(result&&result.ok===false)throw new Error(result.error||'操作未完成。');return result;}catch(error){status(error.message||'操作未完成，请重试。');return null;}}
 const command=action=>run(()=>api.panelCommand(typeof action==='string'?{action}:action));
