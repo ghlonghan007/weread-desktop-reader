@@ -26,3 +26,8 @@ test('最近书籍仅保存有界元数据和语速，不保存正文或伪造�
  const reopened=new ReaderLibrary(file);assert.equal(reopened.public().rate,1.3);assert.equal(reopened.public().books[0].title,'测试书14');
  await assert.rejects(library.remember({url:'file:///secret',title:'invalid'}));
 });
+
+test('最近记录去掉链接查询和片段，避免保存附带的私密参数',async t=>{
+ const {ReaderLibrary}=require('../desktop/ui-state.cjs');const dir=await fs.mkdtemp(path.join(os.tmpdir(),'reader-url-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));const library=new ReaderLibrary(path.join(dir,'ui.json'));
+ await library.remember({url:'https://weread.qq.com/web/reader/test?token=private-query#private-fragment',title:'测试书'});assert.equal(library.public().books[0].url,'https://weread.qq.com/web/reader/test');
+});
