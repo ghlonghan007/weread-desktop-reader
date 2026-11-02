@@ -26,8 +26,16 @@
   const frame=root.getBoundingClientRect();
   const boxes=[...root.querySelectorAll('canvas')].filter(visible).map(el=>el.getBoundingClientRect()).filter(b=>['x','y','width','height'].every(k=>Number.isFinite(b[k]))&&b.width>0&&b.height>0);
   if(!boxes.length)return frame;
-  const x=Math.max(frame.x,Math.min(...boxes.map(b=>b.x))),y=Math.max(frame.y,Math.min(...boxes.map(b=>b.y)));
+  const x=Math.max(frame.x,Math.min(...boxes.map(b=>b.x)));let y=Math.max(frame.y,Math.min(...boxes.map(b=>b.y)));
   const right=Math.min(frame.x+frame.width,Math.max(...boxes.map(b=>b.x+b.width))),bottom=Math.min(frame.y+frame.height,Math.max(...boxes.map(b=>b.y+b.height)));
+  // Only skip a small running caption that exactly matches this chapter's title.
+  // The large title painted in the body and intentional repeated prose remain.
+  const chapter=(root.ownerDocument?.title||'').split(/\s+-\s+/u)[1]?.replace(/\s/gu,'');
+  if(chapter)for(const caption of root.querySelectorAll('.readerChapterContent')){
+   if(!visible(caption)||caption.querySelector('canvas')||caption.textContent.replace(/\s/gu,'')!==chapter)continue;
+   const b=caption.getBoundingClientRect();
+   if(Number.isFinite(b.y)&&Number.isFinite(b.height)&&b.height>0&&b.height<=(bottom-y)*.15&&b.y>=y&&b.y+b.height<=y+(bottom-y)*.25)y=b.y+b.height;
+  }
   return right-x>=64&&bottom-y>=32?{x,y,width:right-x,height:bottom-y}:frame;
  }
  function inspect(doc,visible){
