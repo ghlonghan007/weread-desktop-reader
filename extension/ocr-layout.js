@@ -7,7 +7,7 @@
   return line.x>=0&&line.y>=0&&line.width>0&&line.height>0&&line.x+line.width<=1.000001&&line.y+line.height<=1.000001;
  }
  function control(line){
-  if(controls.test(line.text))return true;
+  if(controls.test(line.text)||/^[<‹«〈《❮←>›»〉》❯→\s]*(上一页|下一页|上一章|下一章)[<‹«〈《❮←>›»〉》❯→\s]*$/u.test(line.text))return true;
   if(/^第?\s*\d+\s*页(?:\s*[\/／]\s*(?:共\s*)?\d+\s*页?)?$/u.test(line.text))return true;
   // Bare numbers and fractions are meaningful in body text, so remove only at page edges.
   return (line.y+line.height<=.12||line.y>=.92)&&/^\d+(?:\s*[\/／]\s*\d+)?$/u.test(line.text);

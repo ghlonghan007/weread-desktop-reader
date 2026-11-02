@@ -39,7 +39,7 @@
    host.style.visibility='hidden';
    await new Promise(resolve=>{const timer=setTimeout(resolve,150);window.requestAnimationFrame?.(()=>window.requestAnimationFrame(()=>{clearTimeout(timer);resolve();}));});
    if(token!==engine.generation)return null;
-   const box=base.root.getBoundingClientRect();
+   const box=WeReadAdapter.ocrRect(base.root,visible);
    return await globalThis.WeReadNativeOCR({url:base.url,verify,rect:{x:box.x,y:box.y,width:box.width,height:box.height}});
   }finally{host.style.visibility=oldVisibility;}
  }
