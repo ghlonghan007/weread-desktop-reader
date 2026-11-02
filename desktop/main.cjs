@@ -5,7 +5,7 @@ const {allowedURL,isBookURL}=require('./policy.cjs');
 const {cropRect,recognizePNG}=require('./ocr-service.cjs');
 const {createHash}=require('node:crypto');
 const {installSpeechHost}=require('./speech-host.cjs');
-const {readerBounds,ReaderLibrary}=require('./ui-state.cjs');const {installReaderUI}=require('./ui-host.cjs');
+const {readerBounds,ReaderLibrary,bookMetadata}=require('./ui-state.cjs');const {installReaderUI}=require('./ui-host.cjs');
 const smoke=process.argv.includes('--smoke-test');
 if(smoke)app.setPath('userData',path.join(process.cwd(),'work/smoke-profile'));
 else app.setPath('userData',path.join(app.getPath('appData'),'WereadReaderPreview'));
@@ -20,7 +20,7 @@ function broadcast(){if(win&&!win.isDestroyed())win.webContents.send('reader:ui-
 function closePreview(){previewSnapshot=null;if(previewWindow&&!previewWindow.isDestroyed())previewWindow.close();}
 function showHome(){speechHost?.stop();closePreview();uiHost?.clear();mode='home';loading=false;layout();broadcast();status('就绪 · 本机最近打开的书，登录请打开官方书架。');return true;}
 async function changeRate(rate,send=true){await library.setRate(rate);broadcast();if(send&&mode==='reader'&&!loading&&isBookURL(view?.webContents.getURL()))uiHost?.send({action:'rate',value:rate});}
-async function rememberBook(){const wc=view?.webContents;if(!wc||wc.isDestroyed()||!isBookURL(wc.getURL()))return;const pieces=wc.getTitle().replace(/\s*[-—|]\s*微信读书.*$/u,'').split(/\s+-\s+/u);if(!pieces[0]||pieces[0]==='微信读书')return;bookTitle=pieces[0].slice(0,200);try{await library.remember({url:wc.getURL(),title:bookTitle,author:(pieces[1]||'').slice(0,150)});broadcast();}catch{status('本机书籍记录未保存，可继续在当前书页阅读。');}}
+async function rememberBook(){const wc=view?.webContents;if(!wc||wc.isDestroyed()||!isBookURL(wc.getURL()))return;const metadata=bookMetadata(wc.getTitle());if(!metadata)return;bookTitle=metadata.title;try{await library.remember({url:wc.getURL(),...metadata});broadcast();}catch{status('本机书籍记录未保存，可继续在当前书页阅读。');}}
 async function load(url){
  speechHost?.stop();closePreview();uiHost?.clear();mode=isBookURL(url)?'reader':'official';loading=true;bookTitle='';layout();broadcast();
  status('正在打开官方页面…');
