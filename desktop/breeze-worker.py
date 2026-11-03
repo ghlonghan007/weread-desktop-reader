@@ -62,7 +62,9 @@ def main():
                         raise ValueError('audio limit')
                     wav.writeframesraw(fast.pcm16_bytes(pcm))
             mx.synchronize()
-            if not samples or not final or frames >= args.max_tokens:
+            # Upstream emits no final chunk when EOS lands on a chunk boundary.
+            # Normal iterator exhaustion plus the frame budget detects completion.
+            if not samples or frames >= args.max_tokens:
                 raise ValueError('empty or truncated audio')
             temporary.replace(destination)
             metrics = dict(audioSeconds=round(samples / rate, 3), sampleRate=rate,
