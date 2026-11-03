@@ -3,7 +3,7 @@ const {contextBridge,ipcRenderer}=require('electron');
 contextBridge.exposeInMainWorld('reader',Object.freeze({
  openBook:url=>ipcRenderer.invoke('reader:open-book',url),
  navigate:command=>ipcRenderer.invoke('reader:navigate',command),
- openSpeechSettings:()=>ipcRenderer.invoke('reader:open-speech-settings'),
+ openSpeechSettings:section=>ipcRenderer.invoke('reader:open-speech-settings',section),
  openPreview:()=>ipcRenderer.invoke('reader:open-preview'),
  getContext:()=>ipcRenderer.invoke('reader:ui-context'),
  panelCommand:command=>ipcRenderer.invoke('reader:panel-command',command),

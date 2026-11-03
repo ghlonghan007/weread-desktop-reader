@@ -23,3 +23,5 @@ for(const id of ['settings-button','voice-chip'])$(id).onclick=()=>run(()=>api.o
 for(const id of ['inspect','start','pause','resume','stop','check-ahead'])$(id).onclick=()=>command(id);
 $('auto').onchange=()=>command({action:'auto',value:$('auto').checked});$('rate').oninput=()=>{$('speed').textContent=Number($('rate').value).toFixed(1)+'×';};$('rate').onchange=()=>command({action:'rate',value:Number($('rate').value)});$('native-voice').onchange=()=>command({action:'voice',value:Number($('native-voice').value)});$('preview-button').onclick=()=>run(()=>api.openPreview());
 const tick=()=>{$('clock').textContent=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());};tick();setInterval(tick,30000);
+
+$('layout-settings').onclick=()=>run(()=>api.openSpeechSettings('layout'));

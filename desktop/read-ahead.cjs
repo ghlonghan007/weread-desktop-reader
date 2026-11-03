@@ -34,7 +34,7 @@ function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise
    for(let number=page+1;number<=last;number++){
     abort(signal);if(!current.nextFound)return;
     await advance(worker,signal);const next=await stable(current.text);current=next;
-    yield {number,text:next.text,url:next.url};
+    yield {number,text:next.text,url:next.url,...(typeof next.chapter==='string'?{chapter:next.chapter.slice(0,200)}:{})};
    }
   }finally{if(worker)await close(worker);}
  };

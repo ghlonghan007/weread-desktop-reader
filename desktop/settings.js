@@ -6,7 +6,7 @@ function show(value){config=value;engine(value.engine);$('model').value=value.mo
 async function request(payload){const result=await window.speechSettings.request(payload);if(!result.ok)throw new Error(result.error||'操作未完成。');return result;}
 async function run(button,task){if(button.disabled)return;button.disabled=true;try{await task();}catch(error){message(error.message||'操作未完成，请重试。');}finally{button.disabled=false;}}
 async function save(){const apiKey=$('key').value.trim();$('key').value='';const result=await request({action:'save',engine:$('engine').value,model:$('model').value.trim(),voice:$('voice').value.trim(),apiKey,rate:Number($('rate').value)});show(result);return result;}
-$('settings').onsubmit=event=>{event.preventDefault();return run(event.submitter||$('save'),async()=>{const result=await save();message(result.engine==='302'&&!result.hasKey?'设置已保存。请填写 302 API Key 后再试听。':'已保存。回到书页核对正文后即可朗读。');});};
+$('settings').onsubmit=event=>{event.preventDefault();return run(event.submitter||$('save'),async()=>{const result=await save();message(result.engine==='302'&&!result.hasKey?'设置已保存。请填写 302 API Key 后再试听。':'已保存。回到书页点击朗读，正文会自动识别和整理。');});};
 $('engine-cloud').onchange=()=>engine('302');$('engine-system').onchange=()=>engine('system');
 $('preset').onchange=()=>{const preset=presets[$('preset').value];$('custom-model').hidden=Boolean(preset);if(preset){$('model').value=preset.model;$('voice').value=preset.voice;}};
 $('rate').oninput=()=>{$('rate-value').textContent=Number($('rate').value).toFixed(1)+'×';};
@@ -16,3 +16,15 @@ $('sample').onclick=()=>run($('sample'),async()=>{const result=await save();if(r
 $('clear-cache').onclick=()=>run($('clear-cache'),async()=>{const result=await request({action:'clear-cache'});$('cache-size').textContent=result.cacheBytes>0?`(${(result.cacheBytes/1024/1024).toFixed(1)} MB)`:'';message('音频缓存已清理，当前朗读已停止。');});
 $('clear-key').onclick=()=>run($('clear-key'),async()=>{show(await request({action:'clear-key'}));message(config.keyFromEnvironment?'已移除本机保存项，环境变量中的密钥仍在使用。':'已移除本机保存的密钥。');});
 void request({action:'get'}).then(show).catch(error=>message(error.message));
+
+function pane(name){const agent=name==='layout';$('speech-pane').hidden=agent;$('agent-pane').hidden=!agent;for(const [id,selected] of [['tab-speech',!agent],['tab-agent',agent]]){$(id).classList.toggle('selected',selected);$(id).setAttribute('aria-pressed',String(selected));}}
+$('tab-speech').onclick=()=>pane('speech');$('tab-agent').onclick=()=>pane('layout');window.speechSettings.onTab?.(pane);
+function showAgent(value){$('agent-enabled').checked=value.enabled===true;$('agent-base').value=value.baseURL||'';$('agent-model').value=value.model||'';$('agent-key').value='';$('agent-key-state').textContent=value.hasKey?'独立密钥已加密保存；留空保留，不会回显。':'尚未保存独立密钥；不会使用 302 语音密钥。';$('test-agent').disabled=!value.enabled;}
+const agentMessage=text=>{$('agent-status').textContent=text;};
+async function agentRun(button,task){if(button.disabled)return;button.disabled=true;try{await task();}catch(error){agentMessage(error.message||'Agent 操作未完成。');}finally{button.disabled=false;}}
+async function saveAgent(){const apiKey=$('agent-key').value.trim();$('agent-key').value='';const result=await request({action:'save-layout',enabled:$('agent-enabled').checked,baseURL:$('agent-base').value.trim(),model:$('agent-model').value.trim(),apiKey});showAgent(result);return result;}
+$('agent-enabled').onchange=()=>{$('test-agent').disabled=!$('agent-enabled').checked;};
+$('agent-form').onsubmit=event=>{event.preventDefault();return agentRun(event.submitter||$('save-agent'),async()=>{const value=await saveAgent();agentMessage(value.enabled?'Agent 已启用。返回书页点击朗读即可自动整理。':'Agent 已关闭，使用本地自动排版。');});};
+$('test-agent').onclick=()=>agentRun($('test-agent'),async()=>{const value=await saveAgent();if(!value.enabled)throw new Error('请先启用 Agent。');agentMessage('正在向当前服务发送示例断行，可能产生文本模型费用…');const result=await request({action:'test-layout'});$('agent-result').hidden=false;$('agent-result').value=result.text;agentMessage('连接与排版计划校验通过。');});
+$('clear-agent-key').onclick=()=>agentRun($('clear-agent-key'),async()=>{showAgent(await request({action:'clear-layout-key'}));agentMessage('已清除独立 Agent 密钥，302 语音设置保留。');});
+void request({action:'get-layout'}).then(showAgent).catch(error=>agentMessage(error.message));

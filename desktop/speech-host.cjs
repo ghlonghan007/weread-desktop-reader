@@ -65,20 +65,21 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  // Chromium follows the user's system proxy/PAC settings; Node fetch does not.
  const synthesize=request=>synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
  const diagnostic=metrics=>{try{fs.writeFileSync(path.join(app.getPath('userData'),'cache-diagnostics.json'),JSON.stringify(metrics),{mode:0o600});}catch{}};
- const service=new SpeechSession({cache,settings,player,readAhead,status,synthesize,diagnostic});
+ const formattedReadAhead=async function*(request){for await(const next of readAhead(request)){const result=await formatter.format({text:next.text,chapter:next.chapter||'',url:next.url,signal:request.signal});yield {...next,rawText:next.text,text:result.text};}};
+ const service=new SpeechSession({cache,settings,player,readAhead:formattedReadAhead,status,synthesize,diagnostic});
  const summary=()=>({rate:getRate(),cacheBytes:[...cache.entries.values()].reduce((sum,item)=>sum+item.bytes,0)});
  async function sample(){
   if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,model:config.model,voice:config.voice};
   await cache.ensure(identity,signal=>synthesize({...identity,apiKey:settings.getKey(),signal}));
   await player.play(await cache.read(identity),{rate:1});
  }
- function openSettings(){
-  if(settingsWindow&&!settingsWindow.isDestroyed()){settingsWindow.show();settingsWindow.focus();return;}
-  settingsWindow=new BrowserWindow({parent:win,width:960,height:760,minWidth:760,minHeight:650,title:'语音设置',backgroundColor:'#f5f2ec',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset'}:{}),webPreferences:{preload:path.join(__dirname,'settings-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+ function openSettings(section='speech'){const tab=section==='layout'?'layout':'speech';
+  if(settingsWindow&&!settingsWindow.isDestroyed()){settingsWindow.show();settingsWindow.focus();settingsWindow.webContents.send('reader:settings-tab',tab);return;}
+  settingsWindow=new BrowserWindow({parent:win,width:960,height:820,minWidth:760,minHeight:650,title:'朗读设置',backgroundColor:'#f5f2ec',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset'}:{}),webPreferences:{preload:path.join(__dirname,'settings-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   settingsWindow.webContents.on('will-navigate',event=>event.preventDefault());settingsWindow.webContents.setWindowOpenHandler(()=>({action:'deny'}));
-  settingsWindow.on('closed',()=>settingsWindow=null);void settingsWindow.loadFile(path.join(__dirname,'settings.html'));
+  settingsWindow.on('closed',()=>settingsWindow=null);const owned=settingsWindow;void owned.loadFile(path.join(__dirname,'settings.html')).then(()=>{if(!owned.isDestroyed())owned.webContents.send('reader:settings-tab',tab);});
  }
- ipcMain.handle('reader:open-speech-settings',event=>{if(!trustedShell(event))return false;openSettings();return true;});
+ ipcMain.handle('reader:open-speech-settings',(event,section)=>{if(!trustedShell(event))return false;openSettings(section);return true;});
  ipcMain.handle('reader:speech-settings',async(event,request)=>{
   if(!trustedSettings(event)||!request||typeof request.action!=='string')return {ok:false,error:'语音设置请求无效。'};
   try{
