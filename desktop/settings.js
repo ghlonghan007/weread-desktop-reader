@@ -19,11 +19,12 @@ void request({action:'get'}).then(show).catch(error=>message(error.message));
 
 function pane(name){const agent=name==='layout';$('speech-pane').hidden=agent;$('agent-pane').hidden=!agent;for(const [id,selected] of [['tab-speech',!agent],['tab-agent',agent]]){$(id).classList.toggle('selected',selected);$(id).setAttribute('aria-pressed',String(selected));}}
 $('tab-speech').onclick=()=>pane('speech');$('tab-agent').onclick=()=>pane('layout');window.speechSettings.onTab?.(pane);
-function showAgent(value){$('agent-enabled').checked=value.enabled===true;$('agent-base').value=value.baseURL||'';$('agent-model').value=value.model||'';$('agent-key').value='';$('agent-key-state').textContent=value.hasKey?'独立密钥已加密保存；留空保留，不会回显。':'尚未保存独立密钥；不会使用 302 语音密钥。';$('test-agent').disabled=!value.enabled;}
+let agentBusy=false;
+function showAgent(value){$('agent-enabled').checked=value.enabled===true;$('agent-base').value=value.baseURL||'';$('agent-model').value=value.model||'';$('agent-key').value='';$('agent-key-state').textContent=value.hasKey?'独立密钥已加密保存；留空保留，不会回显。':'尚未保存独立密钥；不会使用 302 语音密钥。';$('test-agent').disabled=agentBusy||!value.enabled;}
 const agentMessage=text=>{$('agent-status').textContent=text;};
-async function agentRun(button,task){if(button.disabled)return;button.disabled=true;try{await task();}catch(error){agentMessage(error.message||'Agent 操作未完成。');}finally{button.disabled=false;}}
+async function agentRun(button,task){if(button.disabled||agentBusy)return;agentBusy=true;for(const id of ['save-agent','test-agent','clear-agent-key'])$(id).disabled=true;try{await task();}catch(error){agentMessage(error.message||'Agent 操作未完成。');}finally{agentBusy=false;$('save-agent').disabled=false;$('clear-agent-key').disabled=false;$('test-agent').disabled=!$('agent-enabled').checked;}}
 async function saveAgent(){const apiKey=$('agent-key').value.trim();$('agent-key').value='';const result=await request({action:'save-layout',enabled:$('agent-enabled').checked,baseURL:$('agent-base').value.trim(),model:$('agent-model').value.trim(),apiKey});showAgent(result);return result;}
-$('agent-enabled').onchange=()=>{$('test-agent').disabled=!$('agent-enabled').checked;};
+$('agent-enabled').onchange=()=>{$('test-agent').disabled=agentBusy||!$('agent-enabled').checked;};
 $('agent-form').onsubmit=event=>{event.preventDefault();return agentRun(event.submitter||$('save-agent'),async()=>{const value=await saveAgent();agentMessage(value.enabled?'Agent 已启用。返回书页点击朗读即可自动整理。':'Agent 已关闭，使用本地自动排版。');});};
 $('test-agent').onclick=()=>agentRun($('test-agent'),async()=>{const value=await saveAgent();if(!value.enabled)throw new Error('请先启用 Agent。');agentMessage('正在向当前服务发送示例断行，可能产生文本模型费用…');const result=await request({action:'test-layout'});$('agent-result').hidden=false;$('agent-result').value=result.text;agentMessage('连接与排版计划校验通过。');});
 $('clear-agent-key').onclick=()=>agentRun($('clear-agent-key'),async()=>{showAgent(await request({action:'clear-layout-key'}));agentMessage('已清除独立 Agent 密钥，302 语音设置保留。');});
