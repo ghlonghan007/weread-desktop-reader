@@ -46,3 +46,7 @@ test('格式化正文用于音频，后台锚点使用原始文字并保留后�
  await h.service.begin({url,text:'第一页整理正文。',rawText:'第一页\n原始正文。',token:1});await h.service.waitForPrefetch();assert.equal(anchors[0],'第一页\n原始正文。');assert.equal(h.service.session.pages.get(2).rawText,'第二页\n原始正文。');assert.ok(h.calls.includes('第二页整理正文。'));
  await assert.rejects(h.service.begin({url,text:'有效。',rawText:'文'.repeat(50001),token:2}));
 });
+
+test('Breeze 走统一缓存播放，120字符分段，不读取或传输302密钥',async t=>{
+ const h=await setup(t);const config={engine:'breeze',hasKey:false,model:'gemini-3.8-flash-tts',voice:'Kore'};h.service.settings={public:()=>config,getKey(){throw new Error('local must not read cloud key');}};const calls=[];h.service.synthesize=async r=>{calls.push(r);return Buffer.from(r.text);};await h.service.begin({url,text:'本'.repeat(250)+'。',token:9});await h.service.waitForPrefetch();assert.equal(h.service.session.pages.get(1).identities.length,3);assert.ok(calls.every(r=>r.engine==='breeze'&&[...r.text].length<=120&&r.apiKey===undefined));assert.equal(config.model,'gemini-3.8-flash-tts');assert.notEqual(calls[0].model,config.model);
+});

@@ -73,3 +73,7 @@ test('不支持的旧引擎配置不会丢失加密密钥，重新选择引擎�
  assert.equal(new SpeechSettings({file,secure,env:{}}).getKey(),key);
  assert.equal(settings.public().model,'gemini-3.8-flash-tts');
 });
+
+test('选择 Breeze 无需密钥，保留302模型音色及加密密钥并可切回',async t=>{
+ const {SpeechSettings}=require('../desktop/cloud-speech.cjs'),os=require('node:os'),path=require('node:path'),fs=require('node:fs/promises');const dir=await fs.mkdtemp(path.join(os.tmpdir(),'breeze-settings-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));const secure={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s),decryptString:b=>b.toString()};const s=new SpeechSettings({file:path.join(dir,'speech.json'),secure,env:{}});await s.save({engine:'302',model:'gemini-3.8-flash-tts',voice:'Kore',apiKey:'test-only'});await s.save({engine:'breeze',model:'gemini-3.8-flash-tts',voice:'Kore'});assert.equal(s.public().engine,'breeze');assert.equal(s.getKey(),'test-only');assert.equal(s.public().model,'gemini-3.8-flash-tts');await s.save({...s.public(),engine:'302'});assert.equal(s.getKey(),'test-only');
+});

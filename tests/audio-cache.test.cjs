@@ -50,3 +50,7 @@ test('生成失败清理在途作业，下次用户重试可重新生成',async(
  const {cache}=await setup(t);await assert.rejects(cache.ensure(identity,async()=>{throw new Error('failed');}));
  await cache.ensure(identity,async()=>Buffer.from('new'));assert.equal((await cache.read(identity)).toString(),'new');
 });
+
+test('不同引擎的同文音频缓存隔离，低内存分段保留原文且不超过120字符',()=>{
+ const {cacheKey,splitAudioText}=require('../desktop/audio-cache.cjs');const identity={book:'book',text:'测试。',model:'same',voice:'same'};assert.notEqual(cacheKey({...identity,engine:'302'}),cacheKey({...identity,engine:'breeze'}));const source='长'.repeat(250)+'。下一句。';const parts=splitAudioText(source,120);assert.equal(parts.join(''),source);assert.ok(parts.every(s=>[...s].length<=120));
+});
