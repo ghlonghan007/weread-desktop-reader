@@ -11,7 +11,7 @@ function readerZoom(current,action){
 function readerBounds({width,height},mode){const top=126,bottom=mode==='reader'?212:28;return {x:0,y:top,width:Math.max(64,width),height:Math.max(32,height-top-bottom)};}
 function panelCommand(command){
  if(!command||typeof command.action!=='string')throw new Error('控制请求无效。');const {action,value}=command;
- if(['inspect','start','pause','resume','stop','sample','check-ahead','snapshot'].includes(action))return {action};
+ if(['inspect','start','pause','resume','stop','sample','check-ahead','snapshot','invalidate'].includes(action))return {action};
  if(['confirm','auto'].includes(action)&&typeof value==='boolean')return {action,value};
  if(action==='rate'&&Number.isFinite(value)&&value>=.5&&value<=2)return {action,value};
  if(action==='voice'&&Number.isSafeInteger(value)&&value>=0&&value<100)return {action,value};

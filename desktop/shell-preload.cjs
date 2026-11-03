@@ -1,6 +1,7 @@
 'use strict';
 const {contextBridge,ipcRenderer}=require('electron');
 contextBridge.exposeInMainWorld('reader',Object.freeze({
+ setZoom:value=>ipcRenderer.invoke('reader:set-zoom',value),
  openBook:url=>ipcRenderer.invoke('reader:open-book',url),
  navigate:command=>ipcRenderer.invoke('reader:navigate',command),
  openSpeechSettings:section=>ipcRenderer.invoke('reader:open-speech-settings',section),

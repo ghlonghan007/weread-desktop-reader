@@ -1,5 +1,5 @@
 'use strict';
-const $=id=>document.getElementById(id),api=window.reader;let context={mode:'home',books:[],rate:1,loading:false},panel=null;
+const $=id=>document.getElementById(id),api=window.reader;let context={mode:'home',books:[],rate:1,zoom:1,loading:false},panel=null;
 const colors=['#c98f6a','#5e7a8a','#8fa6b8','#a8b89a','#7d8ba1','#c4a77d','#b8a6c9','#9ab8b2','#a1665e','#6b7d6b','#d4b86a','#7a8e9e'];
 function status(text){$('status').textContent=text;$('status').title=text;}
 async function run(task){try{const result=await task();if(result&&result.ok===false)throw new Error(result.error||'操作未完成。');return result;}catch(error){status(error.message||'操作未完成，请重试。');return null;}}
@@ -14,7 +14,7 @@ function renderPanel(){const p=panel,ready=Boolean(p?.ready),active=p&&['speakin
  const voice=p?.cloud?`302 云端 · ${p.model||''} · ${p.voice||''}`:p?.voices?.[p.voiceIndex]?.name||'系统语音';$('voice-chip').textContent=voice;$('voice-chip').title=voice;$('status-voice').textContent=p?`${voice} · ${Number(p.rate||1).toFixed(1)}×`:'';$('panel-status').textContent=p?.status||'点击“朗读本页”，自动识别、整理并播放。';$('panel-status').title=p?.status||'';$('rate').value=String(p?.rate||context.rate||1);$('speed').textContent=Number($('rate').value).toFixed(1)+'×';$('native-voice-wrap').hidden=!p||p.cloud;
  const select=$('native-voice');select.replaceChildren();for(const [i,v] of (p?.voices||[]).entries()){const option=document.createElement('option');option.value=String(i);option.textContent=v.name+(v.local?'（本机）':'（联网）');option.selected=i===p.voiceIndex;select.append(option);}select.disabled=Boolean(active)||busy;
 }
-function onContext(value){if(!value)return;context={...context,...value};if(Object.hasOwn(value,'panel'))panel=value.panel;document.body.dataset.mode=context.mode;$('window-title').textContent=context.mode==='reader'&&context.bookTitle?context.bookTitle+' — 微信读书朗读器':'微信读书朗读器';if(context.url&&document.activeElement!==$('url'))$('url').value=context.url;$('back').disabled=context.mode==='home'&&!context.canBack;$('forward').disabled=!context.canForward;$('reload').disabled=context.mode==='home'||context.loading;renderBooks();renderPanel();}
+function onContext(value){if(!value)return;context={...context,...value};if(Object.hasOwn(value,'panel'))panel=value.panel;document.body.dataset.mode=context.mode;$('window-title').textContent=context.mode==='reader'&&context.bookTitle?context.bookTitle+' — 微信读书朗读器':'微信读书朗读器';if(context.url&&document.activeElement!==$('url'))$('url').value=context.url;$('back').disabled=context.mode==='home'&&!context.canBack;$('forward').disabled=!context.canForward;$('reload').disabled=context.mode==='home'||context.loading;const zoom=context.zoom||1;$('zoom-reset').textContent=Math.round(zoom*100)+'%';$('zoom-reset').setAttribute('aria-label','正文缩放 '+Math.round(zoom*100)+'%，点击恢复 100%');$('zoom-out').disabled=context.mode!=='reader'||context.loading||zoom<=.5;$('zoom-in').disabled=context.mode!=='reader'||context.loading||zoom>=1.5;$('zoom-reset').disabled=context.mode!=='reader'||context.loading;renderBooks();renderPanel();}
 api.onContext(onContext);api.onPanel(value=>{panel=value;renderPanel();});api.onStatus(status);void run(()=>api.getContext()).then(value=>{if(value)onContext(value);});
 $('book').onsubmit=event=>{event.preventDefault();return open($('url').value.trim());};
 for(const name of ['back','forward','reload','home'])$(name).onclick=()=>run(()=>api.navigate(name));
@@ -25,3 +25,5 @@ $('auto').onchange=()=>command({action:'auto',value:$('auto').checked});$('rate'
 const tick=()=>{$('clock').textContent=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date());};tick();setInterval(tick,30000);
 
 $('layout-settings').onclick=()=>run(()=>api.openSpeechSettings('layout'));
+
+for(const [id,action] of [['zoom-out','out'],['zoom-in','in'],['zoom-reset','reset']])$(id).onclick=()=>run(()=>api.setZoom(action));

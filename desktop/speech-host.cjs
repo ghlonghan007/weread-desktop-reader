@@ -36,7 +36,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   async open(url,signal){
    cancelled(signal);const bounds=view.getBounds();
    const worker=new BrowserWindow({show:false,width:bounds.width,height:bounds.height,useContentSize:true,webPreferences:{session:readerSession,preload:path.join(__dirname,'prefetch-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,offscreen:true}});
-   backgroundWindows.add(worker);worker.webContents.setZoomFactor(view.webContents.getZoomFactor());
+   backgroundWindows.add(worker);const zoom=view.webContents.getZoomFactor();worker.webContents.setZoomMode('isolated');worker.webContents.setZoomFactor(zoom);worker.webContents.on('did-finish-load',()=>{if(!worker.isDestroyed())worker.webContents.setZoomFactor(zoom);});
    worker.webContents.setWindowOpenHandler(()=>({action:'deny'}));worker.webContents.on('will-attach-webview',event=>event.preventDefault());
    for(const name of ['will-navigate','will-redirect'])worker.webContents.on(name,(event,next)=>{if(!allowedURL(next))event.preventDefault();});
    const stop=()=>{if(!worker.isDestroyed())worker.destroy();};signal?.addEventListener('abort',stop,{once:true});worker.once('closed',()=>{backgroundWindows.delete(worker);signal?.removeEventListener('abort',stop);});
@@ -47,7 +47,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    const result=await ask(worker,'inspect',signal);cancelled(signal);
    if(result.status==='blocked')return result;
    if(['unsupported','loading'].includes(result.status)&&result.rect&&process.platform==='darwin'){
-    const [width,height]=worker.getContentSize(),rect=cropRect(result.rect,{width,height}),url=result.url;
+    const [width,height]=worker.getContentSize(),rect=cropRect(result.rect,{width,height},worker.webContents.getZoomFactor()),url=result.url;
     const image=await worker.webContents.capturePage(rect,{stayHidden:true,stayAwake:true}),png=image.toPNG();
     const binary=app.isPackaged?path.join(process.resourcesPath,'weread-ocr'):path.join(__dirname,'../work/native/weread-ocr');
     const lines=await recognizePNG(binary,png);cancelled(signal);

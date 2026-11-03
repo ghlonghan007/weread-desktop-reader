@@ -5,6 +5,7 @@ const {allowedURL,isBookURL}=require('./policy.cjs');
 const {cropRect,recognizePNG}=require('./ocr-service.cjs');
 const {createHash}=require('node:crypto');
 const {installSpeechHost}=require('./speech-host.cjs');
+const {installReaderZoom}=require('./reader-zoom.cjs');
 const {readerBounds,ReaderLibrary,bookMetadata}=require('./ui-state.cjs');const {installReaderUI}=require('./ui-host.cjs');
 const smoke=process.argv.includes('--smoke-test');
 if(smoke)app.setPath('userData',path.join(process.cwd(),'work/smoke-profile'));
@@ -13,7 +14,7 @@ else app.setPath('userData',path.join(app.getPath('appData'),'WereadReaderPrevie
 app.setName('微信读书朗读器 · 验证版');
 const shellPath=path.join(__dirname,'shell.html'),shellURL=pathToFileURL(shellPath).href;
 const library=new ReaderLibrary(path.join(app.getPath('userData'),'reader-ui.json'));
-let win,view,speechHost,uiHost,previewWindow,previewSnapshot,ocrBusy=false,mode='home',loading=false,bookTitle='',layout=()=>{},rateAppliedURL='';
+let win,view,speechHost,uiHost,zoomHost,previewWindow,previewSnapshot,ocrBusy=false,mode='home',loading=false,bookTitle='',layout=()=>{},rateAppliedURL='';
 function trusted(event){return win&&!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;}
 function status(text){if(win&&!win.isDestroyed())win.webContents.send('reader:status',text);}
 function context(){const wc=view?.webContents;return {...library.public(),mode,loading,bookTitle,url:wc&&!wc.isDestroyed()?wc.getURL():'',canBack:Boolean(wc?.navigationHistory.canGoBack()),canForward:Boolean(wc?.navigationHistory.canGoForward())};}
@@ -36,7 +37,7 @@ ipcMain.handle('reader:ocr',async(event,request)=>{
  if(!contents||contents.isDestroyed()||event.sender!==contents||event.senderFrame!==contents.mainFrame||!isBookURL(event.senderFrame.url)||request?.url!==event.senderFrame.url)return {ok:false,error:'当前页面不支持识别。'};
  const url=event.senderFrame.url;
  try{
-  const rect=cropRect(request.rect,view.getBounds());ocrBusy=true;
+  const rect=cropRect(request.rect,view.getBounds(),contents.getZoomFactor());ocrBusy=true;
   const image=await contents.capturePage(rect);
   if(!contents.isDestroyed())contents.send('reader:ocr-captured');
   if(contents.isDestroyed()||contents.getURL()!==url)return {ok:false,error:'页面已变化，请重新检查。'};
@@ -81,6 +82,7 @@ async function createWindow(){
  win=new BrowserWindow({width:1240,height:860,minWidth:980,minHeight:650,title:'微信读书朗读器',backgroundColor:'#f5f2ec',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset'}:{}),
   webPreferences:{preload:path.join(__dirname,'shell-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,autoplayPolicy:'no-user-gesture-required'}});
  view=new WebContentsView({webPreferences:{session:ses,preload:path.join(__dirname,'reader-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false}});
+ view.webContents.setZoomMode('isolated');view.webContents.setZoomFactor(library.zoom);
  win.contentView.addChildView(view);
  function resize(){const [width,height]=win.getContentSize();view.setBounds(readerBounds({width,height},mode));view.setVisible(mode!=='home');}
  layout=resize;
@@ -94,11 +96,12 @@ async function createWindow(){
  const ownedView=view;
  uiHost=installReaderUI({ipcMain,win,view,getContext:context,onRate:rate=>changeRate(rate,false),onPanel:state=>{if(!state)rateAppliedURL='';if(previewSnapshot&&(!state?.ready||state.url!==previewSnapshot.url||state.text!==previewSnapshot.text))closePreview();if(state&&rateAppliedURL!==state.url){rateAppliedURL=state.url;uiHost.send({action:'rate',value:library.rate});}}});const ownedUI=uiHost;
  speechHost=installSpeechHost({app,win,view,readerSession:ses,status,getRate:()=>library.rate,setRate:changeRate});const ownedSpeech=speechHost;
+ zoomHost=installReaderZoom({ipcMain,win,view,library,getContext:context,beforeZoom:()=>{speechHost?.stop();closePreview();uiHost?.clear();uiHost?.send({action:'invalidate'});},afterZoom:value=>{broadcast();status(`正文缩放 ${Math.round(value*100)}% · 点击朗读重新识别当前页。`);}});const ownedZoom=zoomHost;
  view.webContents.on('did-navigate',(_event,url)=>{mode=isBookURL(url)?'reader':'official';uiHost.clear();layout();broadcast();});
  view.webContents.on('did-navigate-in-page',(_event,url,isMain)=>{if(isMain){mode=isBookURL(url)?'reader':'official';layout();broadcast();void rememberBook();}});
- view.webContents.on('did-finish-load',()=>{loading=false;mode=isBookURL(view.webContents.getURL())?'reader':'official';layout();broadcast();void rememberBook();});
+ view.webContents.on('did-finish-load',()=>{loading=false;mode=isBookURL(view.webContents.getURL())?'reader':'official';view.webContents.setZoomFactor(mode==='reader'?library.zoom:1);layout();broadcast();void rememberBook();});
  view.webContents.on('page-title-updated',()=>void rememberBook());
- win.on('closed',()=>{closePreview();ownedUI.dispose();ownedSpeech.dispose();if(!ownedView.webContents.isDestroyed())ownedView.webContents.close();win=null;view=null;speechHost=null;uiHost=null;});
+ win.on('closed',()=>{closePreview();ownedUI.dispose();ownedSpeech.dispose();ownedZoom.dispose();if(!ownedView.webContents.isDestroyed())ownedView.webContents.close();win=null;view=null;speechHost=null;uiHost=null;zoomHost=null;});
  await win.loadFile(shellPath);
  if(smoke){
   await view.webContents.loadFile(path.join(__dirname,'welcome.html'));
@@ -112,7 +115,7 @@ async function createWindow(){
 app.whenReady().then(()=>{
  Menu.setApplicationMenu(Menu.buildFromTemplate([
   ...(process.platform==='darwin'?[{role:'appMenu'}]:[]),{role:'editMenu'},
-  {label:'阅读',submenu:[{label:'最近打开的书',click:()=>showHome()},{label:'官方书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'语音设置',click:()=>speechHost?.openSettings()},{label:'正文 Agent 设置',click:()=>speechHost?.openSettings('layout')},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>view?.webContents.reload()}]},
+  {label:'阅读',submenu:[{label:'最近打开的书',click:()=>showHome()},{label:'官方书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'语音设置',click:()=>speechHost?.openSettings()},{label:'正文 Agent 设置',click:()=>speechHost?.openSettings('layout')},{label:'缩小正文',accelerator:'CmdOrCtrl+-',click:()=>{if(win?.isFocused())void zoomHost?.set('out').catch(error=>status(error.message));}},{label:'放大正文',accelerator:'CmdOrCtrl+=',click:()=>{if(win?.isFocused())void zoomHost?.set('in').catch(error=>status(error.message));}},{label:'正文恢复 100%',accelerator:'CmdOrCtrl+0',click:()=>{if(win?.isFocused())void zoomHost?.set('reset').catch(error=>status(error.message));}},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>view?.webContents.reload()}]},
   {role:'windowMenu'}
  ]));
  return createWindow();
