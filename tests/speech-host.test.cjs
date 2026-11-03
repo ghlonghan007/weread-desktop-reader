@@ -66,3 +66,8 @@ test('启用正文 Agent 后检查预取仍只验证原始定位，不发送任�
  let network=0,anchor;const h=await setup(t,{netFetch:async()=>{network++;throw new Error('must not request');},readAhead:async function*(request){anchor=request.text;yield {number:2,url:request.url,text:'下一页原文。'};}});h.host.openSettings();const settings=h.ipc.handlers.get('reader:speech-settings');await settings(h.event(h.modal().webContents),{action:'save-layout',enabled:true,baseURL:'https://layout.example/v1',model:'custom',apiKey:'fixture-only'});
  const result=await h.ipc.handlers.get('reader:speech')(h.event(h.view.webContents),{action:'check-ahead',url:h.url,text:'原始断\n行。'});assert.equal(result.ok,true);assert.equal(anchor,'原始断\n行。');assert.equal(network,0);
 });
+test('保存后独立 Agent 测试不被书页配置通知触发的普通取消误杀',async t=>{
+ let finish;const h=await setup(t,{netFetch:async()=>new Promise(resolve=>finish=()=>resolve(new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({paragraphs:[{ids:[0,1],joiners:['']}],omit:[]})}}]}))))});h.host.openSettings();const settings=h.ipc.handlers.get('reader:speech-settings'),event=h.event(h.modal().webContents);
+ await settings(event,{action:'save-layout',enabled:true,baseURL:'https://agent.example/v1',model:'fixture',apiKey:'test-only'});const testing=settings(event,{action:'test-layout'});await new Promise(r=>setImmediate(r));
+ await h.ipc.handlers.get('reader:layout')(h.event(h.view.webContents),{action:'cancel',url:h.url});await h.ipc.handlers.get('reader:speech')(h.event(h.view.webContents),{action:'cancel',url:h.url});finish();assert.equal((await testing).ok,true);
+});
