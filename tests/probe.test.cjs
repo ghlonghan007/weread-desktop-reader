@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('node:fs');const vm=require('node:vm');const {parseHTML}=require('linkedom');
-function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR,nativeSpeech,nativePublish}={}){
+function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR,nativeSpeech,nativePublish,nativeLayout}={}){
  const {document,HTMLElement}=parseHTML(html||'<html><body><main class="readerChapterContent">第一句。第二句。</main><button class="readerFooter_button">下一页</button></body></html>');
  HTMLElement.prototype.getClientRects=()=>[{}];
  HTMLElement.prototype.getBoundingClientRect=()=>({x:0,y:0,width:800,height:600});
@@ -10,7 +10,7 @@ function setup({preload=false,origin='https://weread.qq.com',html,nativeOCR,nati
  const synth={paused:false,getVoices:()=>[{lang:'zh-CN',name:'本地测试声',localService:true}],addEventListener(){},
   cancel(){},pause(){this.paused=true;},resume(){this.paused=false;},speak(u){spoken.push(u);}};
  const events={};
- const context={WeReadNativeOCR:nativeOCR,WeReadNativeSpeech:nativeSpeech,WeReadPublishPanel:nativePublish,document,location:{origin,pathname:'/web/reader/test',href:'https://weread.qq.com/web/reader/test'},
+ const context={WeReadNativeOCR:nativeOCR,WeReadNativeSpeech:nativeSpeech,WeReadPublishPanel:nativePublish,WeReadNativeLayout:nativeLayout,document,location:{origin,pathname:'/web/reader/test',href:'https://weread.qq.com/web/reader/test'},
   window:{speechSynthesis:synth,requestAnimationFrame:fn=>fn(),addEventListener(name,callback){events[name]=callback;}},SpeechSynthesisUtterance:class{constructor(text){this.text=text;}},
   MutationObserver:class{observe(){} disconnect(){}},getComputedStyle:()=>({display:'block',visibility:'visible'}),
   Date:{now:()=>time},setTimeout:fn=>{timers.push(fn);return fn;},clearTimeout:fn=>{timers=timers.filter(x=>x!==fn);}};
@@ -138,4 +138,18 @@ test('文字与画布混排时保留共同书页范围，避免漏掉画布外�
 test('顶部小型章名与正文大标题重复时只保留正文标题',async()=>{
  const h=setup({html:'<html><head><title>测试书 - 自序 开始 - 作者 - 微信读书</title></head><body><main class="readerChapterContent"><canvas></canvas></main></body></html>',nativeOCR:async()=>({ok:true,hash:'page',lines:[{text:'自序 开始',x:.1,y:.92,width:.4,height:.025},{text:'自序 开始',x:.1,y:.7,width:.6,height:.06},{text:'这是正文。',x:.1,y:.4,width:.6,height:.04}]})});
  await h.click('inspect');assert.equal(h.panel.getElementById('preview').value,'自序 开始\n这是正文。');
+});
+
+test('桌面一键自动识别整理并朗读，不需要勾选或先检查',async()=>{
+ const calls=[],h=setup({nativeLayout:async request=>{calls.push(request);return {ok:true,text:request.text,agent:true};}});
+ await h.click('start');assert.equal(h.spoken[0]?.text,'第一句。');assert.equal(calls.filter(c=>c.action==='format').length,1);
+});
+test('Agent 整理期间停止，迟到的结果不得开始朗读',async()=>{
+ let finish;const h=setup({nativeLayout:request=>request.action==='format'?new Promise(r=>finish=r):Promise.resolve({ok:true})});
+ const pending=h.click('start');await new Promise(r=>setImmediate(r));assert.equal(typeof finish,'function');h.click('stop');finish({ok:true,text:'第一句。第二句。',agent:true});await pending;assert.equal(h.spoken.length,0);assert.equal(h.panel.getElementById('status').textContent,'已停止');
+});
+test('Agent 整理失败和期间正文变化都不会播放旧文，允许重新开始',async()=>{
+ let finish;const h=setup({nativeLayout:request=>request.action==='format'?new Promise(r=>finish=r):Promise.resolve({ok:true})});
+ const pending=h.click('start');await new Promise(r=>setImmediate(r));h.document.querySelector('main').textContent='新书页。';finish({ok:true,text:'旧文字。',agent:true});await pending;assert.equal(h.spoken.length,0);
+ const bad=setup({nativeLayout:async()=>({ok:false,error:'排版结果未通过原文完整性检查'})});await bad.click('start');assert.equal(bad.spoken.length,0);assert.match(bad.panel.getElementById('status').textContent,/完整性/);
 });

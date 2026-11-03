@@ -1,12 +1,12 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');const {parseHTML}=require('linkedom');
 async function shell(){const {document}=parseHTML(fs.readFileSync('desktop/shell.html','utf8'));const events={},calls=[];const reader={onContext:f=>events.context=f,onPanel:f=>events.panel=f,onStatus:f=>events.status=f,getContext:async()=>({ok:true,mode:'home',books:[],rate:1,panel:null}),openBook:async url=>{calls.push({action:'open',url});return {ok:true};},navigate:async action=>{calls.push({action});return true;},openSpeechSettings:async()=>{},openPreview:async()=>({ok:true}),panelCommand:async c=>{calls.push(c);return {ok:true};}};const context={document,window:{reader},Intl,Date,URL,setInterval:()=>0,clearInterval(){}};vm.runInNewContext(fs.readFileSync('desktop/shell.js','utf8'),context);await new Promise(r=>setImmediate(r));return {document,events,calls,click:id=>document.getElementById(id).onclick()};}
-test('底部主操作随识别、核对和播放状态更新，暂停继续互斥',async()=>{
- const h=await shell();assert.equal(typeof h.events.panel,'function');const panel={url:'https://weread.qq.com/web/reader/test',state:'idle',ready:true,text:'自编正文。',confirmed:false,rate:1,voices:[],cloud:true,model:'gemini-3.8-flash-tts',voice:'Kore',status:'已识别'};
- h.events.context({mode:'reader',books:[],rate:1,loading:false});h.events.panel(panel);assert.equal(h.document.getElementById('start').disabled,true);
- h.events.panel({...panel,confirmed:true});assert.equal(h.document.getElementById('start').disabled,false);await h.click('start');assert.equal(h.calls.at(-1).action,'start');
- h.events.panel({...panel,confirmed:true,state:'speaking'});assert.equal(h.document.getElementById('pause').disabled,false);assert.equal(h.document.getElementById('resume').disabled,true);
- h.events.panel({...panel,confirmed:true,state:'paused'});assert.equal(h.document.getElementById('resume').disabled,false);assert.equal(h.document.getElementById('pause').disabled,true);
+test('底部一键准备朗读取消人工核对，排版时禁用重复开始，暂停继续互斥',async()=>{
+ const h=await shell(),panel={url:'https://weread.qq.com/web/reader/test',state:'idle',ready:false,text:'',rate:1,voices:[],cloud:true,model:'gemini-3.8-flash-tts',voice:'Kore'};
+ h.events.context({mode:'reader',books:[],rate:1,loading:false});h.events.panel(panel);assert.equal(h.document.getElementById('confirmed'),null);assert.equal(h.document.getElementById('start').disabled,false);await h.click('start');assert.equal(h.calls.at(-1).action,'start');
+ h.events.panel({...panel,state:'formatting'});assert.equal(h.document.getElementById('start').disabled,true);assert.match(h.document.getElementById('phase').textContent,/排版|整理/);
+ h.events.panel({...panel,ready:true,text:'自编正文。',state:'speaking'});assert.equal(h.document.getElementById('pause').disabled,false);assert.equal(h.document.getElementById('resume').disabled,true);
+ h.events.panel({...panel,ready:true,state:'paused'});assert.equal(h.document.getElementById('resume').disabled,false);assert.equal(h.document.getElementById('pause').disabled,true);
 });
 test('最近书籍来自实际状态，标题以文本显示且可重新打开',async()=>{
  const h=await shell();assert.equal(typeof h.events.context,'function');h.events.context({mode:'home',books:[{title:'<img src=x onerror=alert(1)>',author:'测试作者',url:'https://weread.qq.com/web/reader/test',openedAt:Date.now()}],rate:1});
