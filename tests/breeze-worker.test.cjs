@@ -1,0 +1,10 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),{spawnSync}=require('node:child_process');
+test('上游偶数帧恰好用完分块时没有 final 标志，正常耗尽仍完整；真正 token 截断拒绝',async t=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'breeze-worker-test-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));for(const dir of ['breeze-review','mlx','mlx_audio/tts'])await fs.mkdir(path.join(root,dir),{recursive:true});
+ await fs.writeFile(path.join(root,'mlx/core.py'),'def set_cache_limit(*a): pass\ndef synchronize(): pass\ndef get_peak_memory(): return 1024\n');
+ await fs.writeFile(path.join(root,'mlx_audio/tts/utils.py'),"from types import SimpleNamespace as S\ndef load_model(*a): return S(sample_rate=24000,audio_tokenizer=S(decode_upsample_rate=480,decoder=S()))\n");
+ const stream="from types import SimpleNamespace as S\nimport os\ndef parse_args(*a): return S(chunk_frames=2,depth_mode='cached',warmup_frames=2,cfg_scale=1,max_tokens=2400,model='local')\nclass FastDepth:\n def __init__(self,*a): pass\n def install(self): pass\n def warmup(self,*a): pass\n def close(self): pass\ndef pcm_chunks(*a):\n yield [0.0]*960, int(os.environ.get('TEST_FRAME_COUNT','2')), False\n yield [0.0]*960, 2, False\ndef pcm16_bytes(pcm): return bytes(len(pcm)*2)\n";
+ await fs.writeFile(path.join(root,'breeze-review/breezetts2_mac_fast.py'),stream);const output=path.join(root,'audio.wav'),invoke=(count='2')=>spawnSync('python3',[path.resolve('desktop/breeze-worker.py'),'--runtime',root,'--output',output],{encoding:'utf8',input:JSON.stringify({text:'测试。'}),env:{...process.env,PYTHONPATH:root,TEST_FRAME_COUNT:count}});
+ const good=invoke();assert.equal(good.status,0);assert.ok(JSON.parse(good.stdout).audioSeconds>0);assert.equal((await fs.readFile(output)).subarray(0,4).toString(),'RIFF');await fs.rm(output);assert.equal(invoke('2398').status,1);await assert.rejects(fs.stat(output));await assert.rejects(fs.stat(path.join(root,'audio.part')));
+});
