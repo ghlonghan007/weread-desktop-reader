@@ -11,7 +11,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const settings=new SpeechSettings({file:path.join(app.getPath('userData'),'speech-settings.json'),secure:safeStorage});
  const cacheDir=path.join(app.getPath('temp'),'WereadReaderPreview-audio-'+randomUUID()),cache=new AudioCache({dir:cacheDir});
  const layoutSettings=new AgentSettings({file:path.join(app.getPath('userData'),'text-agent-settings.json'),secure:safeStorage}),formatter=new LayoutAgent({settings:layoutSettings,fetchImpl:(...args)=>net.fetch(...args)});
- let frontLayout=null;function cancelLayout(){frontLayout?.abort();frontLayout=null;formatter.cancelPending();}
+ let frontLayout=null;function cancelLayout(){frontLayout?.abort();frontLayout=null;}
  let settingsWindow=null,disposed=false,preflight=null;const backgroundWindows=new Set();
  const player=new AudioPlayer(command=>{if(!win.isDestroyed())win.webContents.send('reader:audio',command);});
  const trustedShell=event=>!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;
@@ -93,7 +93,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    if(request.action==='clear-cache'){service.cancel();await cache.clear();notify();return {ok:true,...summary()};}
    if(request.action==='sample'){await sample();return {ok:true};}
    return {ok:false,error:'不支持的语音设置操作。'};
-  }catch(error){return {ok:false,error:error.name==='AbortError'?'试听已停止。':error.message};}
+  }catch(error){return {ok:false,error:error.name==='AbortError'?(request.action==='test-layout'?'排版测试已停止。':'试听已停止。'):error.message};}
  });
  ipcMain.handle('reader:layout',async(event,request)=>{
   if(!trustedReader(event,request))return {ok:false,error:'当前页面不能使用正文整理服务。'};
@@ -130,9 +130,9 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  });
  const audioComplete=(event,result)=>{if(trustedShell(event))player.complete(result);};ipcMain.on('reader:audio-complete',audioComplete);
  const stopOnNavigation=(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace){cancelLayout();service.cancel();}};view.webContents.on('did-start-navigation',stopOnNavigation);
- function clean(){cancelLayout();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
+ function clean(){cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech','reader:layout'])ipcMain.removeHandler(channel);}
- return {openSettings,dispose,stop(){cancelLayout();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();}};
+ return {openSettings,dispose,stop(){cancelLayout();formatter.cancelPending();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();}};
 }
 module.exports={installSpeechHost};
