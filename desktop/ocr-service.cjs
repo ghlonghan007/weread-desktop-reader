@@ -1,10 +1,11 @@
 'use strict';
 const {spawn}=require('node:child_process');
-function cropRect(rect,bounds){
+function cropRect(rect,bounds,zoom=1){
+ if(typeof zoom!=='number'||!Number.isFinite(zoom)||zoom<.25||zoom>5)throw new Error('Invalid zoom');
  if(!bounds||!['width','height'].every(k=>Number.isFinite(bounds[k])&&bounds[k]>0))throw new Error('Invalid bounds');
  if(!rect||!['x','y','width','height'].every(k=>typeof rect[k]==='number'&&Number.isFinite(rect[k])))throw new Error('Invalid crop');
- const x=Math.max(0,Math.floor(rect.x)),y=Math.max(0,Math.floor(rect.y));
- const right=Math.min(bounds.width,Math.ceil(rect.x+rect.width)),bottom=Math.min(bounds.height,Math.ceil(rect.y+rect.height));
+ const x=Math.max(0,Math.floor(rect.x*zoom)),y=Math.max(0,Math.floor(rect.y*zoom));
+ const right=Math.min(bounds.width,Math.ceil((rect.x+rect.width)*zoom)),bottom=Math.min(bounds.height,Math.ceil((rect.y+rect.height)*zoom));
  if(right-x<64||bottom-y<32)throw new Error('Invalid crop');
  return {x,y,width:right-x,height:bottom-y};
 }
