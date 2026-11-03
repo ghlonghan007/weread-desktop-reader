@@ -8,3 +8,8 @@ test('拒绝非法坐标、负宽、过小视图和非法边界',()=>{
 });
 test('本机OCR不会接受任意非图片数据对象',async()=>{await assert.rejects(recognizePNG('unused',{path:'/etc/passwd'}),/Invalid image/);});
 test('helper缺失返回可控错误',async()=>{await assert.rejects(recognizePNG('/nonexistent/weread-ocr',Buffer.from('invalid')),/OCR/);});
+test('缩放后的 CSS 矩形先转换到视图坐标，再按边界裁剪',()=>{
+ assert.deepEqual(cropRect({x:100,y:80,width:800,height:600},{width:1000,height:600},.8),{x:80,y:64,width:640,height:480});
+ assert.deepEqual(cropRect({x:-20,y:10,width:1200,height:900},{width:800,height:500},.67),{x:0,y:6,width:791,height:494});
+ for(const scale of [0,-1,NaN,Infinity,'0.8'])assert.throws(()=>cropRect({x:0,y:0,width:200,height:200},{width:800,height:600},scale));
+});

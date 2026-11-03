@@ -39,3 +39,8 @@ test('最近记录从含章节的网页标题提取真实作者，并跳过错�
  assert.deepEqual(bookMetadata('测试书 - 微信读书'),{title:'测试书',author:''});
  for(const value of ['404 Not Found','403 Forbidden','微信读书',''])assert.equal(bookMetadata(value),null);
 });
+test('正文比例有界、可恢复、可持久化，旧偏好迁移为 100%',async t=>{
+ const {readerZoom,ReaderLibrary}=require('../desktop/ui-state.cjs');assert.equal(readerZoom(1,'out'),.9);assert.equal(readerZoom(.8,'out'),.67);assert.equal(readerZoom(.5,'out'),.5);assert.equal(readerZoom(1.5,'in'),1.5);assert.equal(readerZoom(.67,'reset'),1);
+ for(const value of [0,.1,2,NaN,'secret'])assert.throws(()=>readerZoom(1,value));
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'reader-zoom-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));const file=path.join(dir,'ui.json');await fs.writeFile(file,JSON.stringify({books:[],rate:1.7}));const library=new ReaderLibrary(file);assert.equal(library.public().zoom,1);await library.setZoom(.8);assert.equal(new ReaderLibrary(file).public().zoom,.8);assert.equal(new ReaderLibrary(file).public().rate,1.7);
+});
