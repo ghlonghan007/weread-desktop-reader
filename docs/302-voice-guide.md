@@ -9,7 +9,7 @@
 | `gemini-3.8-flash-tts` | `Kore` | 走 302 的 Gemini 专用接口，接收 WAV |
 | `doubao` | `zh_male_beijingxiaoye_emo_v2_mars_bigtts` | 默认配置，走 302 统一语音接口，接收 MP3 |
 
-Gemini 的音色 ID 区分大小写。选择 Gemini/豆包预设会同时填写对应音色；自定义模型需填写实际音色。使用 302 时页面面板里的系统声音选择不会改变云端音色。独立本地 Breeze 试跑结果见 [语音实测](voice-trials-2026-10-30.md)，Breeze 卡片标为“待接入”，当前无法用于整页朗读。
+Gemini 的音色 ID 区分大小写。选择 Gemini/豆包预设会同时填写对应音色；自定义模型需填写实际音色。使用 302 时页面面板里的系统声音选择不会改变云端音色。独立本地 Breeze 试跑结果见 [语音实测](voice-trials-2026-10-30.md)，0.0.9 已接入本地 Breeze，可用于整页分段朗读，见 [本地说明](local-breeze-guide.md)。
 
 返回书页，直接点击 **朗读本页**，自动识别、整理和播放。正文 Agent 的配置与语音独立，见 [Agent 说明](layout-agent-guide.md)。连续播放需启用 **读完自动翻页**。API 请求按 302 对应供应商规则扣费，失败后不会自动重复请求。
 

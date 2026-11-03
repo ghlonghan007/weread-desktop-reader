@@ -5,7 +5,7 @@ const {SpeechSettings,synthesize302}=require('./cloud-speech.cjs');const {AudioC
 const {AudioPlayer}=require('./audio-player.cjs');const {SpeechSession}=require('./speech-session.cjs');const {createReadAhead}=require('./read-ahead.cjs');
 const {allowedURL,isBookURL}=require('./policy.cjs');const {cropRect,recognizePNG}=require('./ocr-service.cjs');const {reflow}=require('../extension/ocr-layout.js');
 const {AgentSettings,LayoutAgent}=require('./layout-agent.cjs');const {BreezeSpeech}=require('./breeze-speech.cjs');
-const SAMPLE='你好，这是微信读书朗读器的三零二语音测试。后续页面会提前准备，音频在本机按段播放。';
+const SAMPLE='你好，这是微信读书朗读器的语音测试。后续页面会提前准备，音频在本机按段播放。';
 function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{}}){
  const shellURL=pathToFileURL(path.join(__dirname,'shell.html')).href,settingsURL=pathToFileURL(path.join(__dirname,'settings.html')).href;
  const settings=new SpeechSettings({file:path.join(app.getPath('userData'),'speech-settings.json'),secure:safeStorage});

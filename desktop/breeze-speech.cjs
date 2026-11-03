@@ -31,8 +31,8 @@ class BreezeSpeech{
    });
    if(signal?.aborted)throw abort();const st=await fsp.lstat(output).catch(()=>null);if(!st?.isFile()||st.isSymbolicLink()||st.size<46||st.size>8*1024*1024)throw new Error('Breeze WAV 音频无效或过大。');const data=await fsp.readFile(output);
    if(data.subarray(0,4).toString()!=='RIFF'||data.subarray(8,16).toString()!=='WAVEfmt '||data.readUInt32LE(4)!==data.length-8||data.readUInt16LE(20)!==1||data.readUInt16LE(22)!==1||data.readUInt16LE(34)!==16||data.subarray(36,40).toString()!=='data'||data.readUInt32LE(40)!==data.length-44)throw new Error('Breeze WAV 音频格式无效。');
-   this.lastMetrics=Object.fromEntries(['audioSeconds','sampleRate','generationSeconds','loadSeconds','peakRssMiB','mlxPeakMiB'].filter(k=>Number.isFinite(metrics[k])).map(k=>[k,metrics[k]]));return data;
-  }finally{await fsp.rm(dir,{recursive:true,force:true});}
+   this.lastMetrics=Object.fromEntries(['audioSeconds','sampleRate','generationSeconds','loadSeconds','peakRssMiB','mlxPeakMiB'].filter(k=>Number.isFinite(metrics[k])).map(k=>[k,metrics[k]]));this.status('本地 Breeze：本段音频已生成，模型已卸载。');return data;
+  }catch(error){this.status(error.name==='AbortError'?'本地 Breeze：已停止生成，模型已卸载。':'本地 Breeze：生成未完成，模型已卸载。');throw error;}finally{await fsp.rm(dir,{recursive:true,force:true});}
  }
  cancel(){this.epoch++;this.active?.stop(abort());}
  dispose(){this.disposed=true;this.cancel();this.active?.child.kill('SIGKILL');}
