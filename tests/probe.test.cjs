@@ -153,3 +153,6 @@ test('Agent 整理失败和期间正文变化都不会播放旧文，允许重�
  const pending=h.click('start');await new Promise(r=>setImmediate(r));h.document.querySelector('main').textContent='新书页。';finish({ok:true,text:'旧文字。',agent:true});await pending;assert.equal(h.spoken.length,0);
  const bad=setup({nativeLayout:async()=>({ok:false,error:'排版结果未通过原文完整性检查'})});await bad.click('start');assert.equal(bad.spoken.length,0);assert.match(bad.panel.getElementById('status').textContent,/完整性/);
 });
+test('正文缩放的显式失效命令不依赖 resize 事件，清除旧预览并阻止旧语音回调',async()=>{
+ const updates=[],h=setup({nativePublish:value=>updates.push(value)});h.start();const old=h.spoken[0];await h.context.WeReadApplyPanel({action:'invalidate'});assert.equal(updates.at(-1).ready,false);old.onend();assert.equal(h.spoken.length,1);
+});
