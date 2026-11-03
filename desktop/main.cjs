@@ -24,7 +24,7 @@ async function rememberBook(){const wc=view?.webContents;if(!wc||wc.isDestroyed(
 async function load(url){
  speechHost?.stop();closePreview();uiHost?.clear();mode=isBookURL(url)?'reader':'official';loading=true;bookTitle='';layout();broadcast();
  status('正在打开官方页面…');
- try{await view.webContents.loadURL(url);status(isBookURL(url)?'书页已打开 · 点击底部“检查本页”，核对正文后朗读。':'请在官方页面登录或打开书籍。');return true;}
+ try{await view.webContents.loadURL(url);status(isBookURL(url)?'书页已打开 · 点击“朗读本页”，自动识别、整理并播放。':'请在官方页面登录或打开书籍。');return true;}
  catch{status('官方页面加载失败。请检查网络后点击刷新。');return false;}
  finally{loading=false;broadcast();if(isBookURL(view.webContents.getURL()))try{uiHost?.send({action:'snapshot'});}catch{}}
 }
@@ -65,17 +65,12 @@ ipcMain.handle('reader:navigate',async(event,command)=>{
 });
 ipcMain.handle('reader:open-preview',async event=>{
  if(!trusted(event))return {ok:false,error:'预览请求无效。'};const current=uiHost?.current();
- if(!current?.ready||!current.text)return {ok:false,error:'请先识别当前页正文。'};
+ if(!current?.ready||!current.text)return {ok:false,error:'请先朗读或整理当前页正文。'};
  if(previewWindow&&!previewWindow.isDestroyed()){previewWindow.show();previewWindow.focus();return {ok:true};}
  previewSnapshot={url:current.url,text:current.text};
  previewWindow=new BrowserWindow({parent:win,width:680,height:620,minWidth:500,minHeight:420,title:'本页文字预览',backgroundColor:'#f5f2ec',webPreferences:{preload:path.join(__dirname,'preview-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
  const owned=previewWindow;owned.webContents.on('will-navigate',event=>event.preventDefault());owned.webContents.setWindowOpenHandler(()=>({action:'deny'}));owned.on('closed',()=>{if(previewWindow===owned){previewWindow=null;previewSnapshot=null;}});
  await owned.loadFile(path.join(__dirname,'preview.html'));if(previewSnapshot&&!owned.isDestroyed())owned.webContents.send('reader:preview-text',{text:previewSnapshot.text});return {ok:true};
-});
-ipcMain.handle('reader:confirm-preview',event=>{
- const url=pathToFileURL(path.join(__dirname,'preview.html')).href,current=uiHost?.current();
- if(!previewWindow||previewWindow.isDestroyed()||event.sender!==previewWindow.webContents||event.senderFrame!==previewWindow.webContents.mainFrame||event.senderFrame.url!==url||!previewSnapshot||!current?.ready||current.url!==previewSnapshot.url||current.text!==previewSnapshot.text)return {ok:false,error:'页面已变化，请重新识别后核对。'};
- uiHost.send({action:'confirm',value:true});closePreview();return {ok:true};
 });
 async function createWindow(){
  const ses=session.fromPartition(smoke?'reader-smoke':'persist:weread-reader');
