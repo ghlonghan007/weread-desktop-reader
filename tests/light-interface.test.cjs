@@ -26,3 +26,8 @@ test('未配置密钥时试听明确阻止，不发送计费 sample 请求',asyn
 test('系统声音试听使用本机语音，不发送云端计费请求',async()=>{
  const spoken=[];const synth={getVoices:()=>[{lang:'zh-CN',name:'本机测试声',localService:true}],cancel(){},resume(){},speak(u){spoken.push(u);queueMicrotask(()=>u.onend());}};const h=await settings(true,synth);h.document.getElementById('engine-system').onchange();await h.document.getElementById('sample').onclick();assert.equal(spoken.length,1);assert.equal(h.calls.some(c=>c.action==='sample'),false);assert.match(h.document.getElementById('status').textContent,/试听播放完成/);
 });
+test('Agent 配置有独立 Base URL、模型和密钥入口，不保存到语音配置',async()=>{
+ const h=await settings(),d=h.document;for(const id of ['agent-base','agent-model','agent-key','agent-enabled','save-agent'])assert.equal(Boolean(d.getElementById(id)),true);
+ d.getElementById('agent-base').value='https://custom.example/v1';d.getElementById('agent-model').value='user-model';d.getElementById('agent-key').value='agent-key-test';d.getElementById('agent-enabled').checked=true;
+ await d.getElementById('agent-form').onsubmit({preventDefault(){},submitter:d.getElementById('save-agent')});const save=h.calls.find(c=>c.action==='save-layout');assert.equal(save.baseURL,'https://custom.example/v1');assert.equal(save.model,'user-model');assert.equal(save.apiKey,'agent-key-test');assert.equal(h.calls.some(c=>c.action==='save'),false);assert.equal(d.getElementById('key').value,'');
+});

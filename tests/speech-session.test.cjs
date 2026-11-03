@@ -41,3 +41,8 @@ test('预取遇到权限边界只停止预取，当前页仍可播放',async(t)=
  assert.ok(h.statuses.some(s=>s.includes('预取')));const playing=h.service.speak({url,token:1,index:0,rate:1});await h.ready;h.player.finish();await playing;
  assert.deepEqual(h.played,['当前页。']);
 });
+test('格式化正文用于音频，后台锚点使用原始文字并保留后页原文',async t=>{
+ const anchors=[],h=await setup(t,{readAhead:async function*(request){anchors.push(request.text);yield {number:2,url,text:'第二页整理正文。',rawText:'第二页\n原始正文。'};}});
+ await h.service.begin({url,text:'第一页整理正文。',rawText:'第一页\n原始正文。',token:1});await h.service.waitForPrefetch();assert.equal(anchors[0],'第一页\n原始正文。');assert.equal(h.service.session.pages.get(2).rawText,'第二页\n原始正文。');assert.ok(h.calls.includes('第二页整理正文。'));
+ await assert.rejects(h.service.begin({url,text:'有效。',rawText:'文'.repeat(50001),token:2}));
+});
