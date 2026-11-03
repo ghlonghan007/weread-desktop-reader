@@ -54,3 +54,11 @@ test('返回本机书架时停止后台定位检查，不留下取页窗口',asy
  const pending=h.ipc.handlers.get('reader:speech')(h.event(h.view.webContents),{action:'check-ahead',url:h.url,text:'已核对正文。'});
  h.host.stop();assert.equal(observed.aborted,true);assert.equal((await pending).ok,false);
 });
+test('Agent 配置仅本地设置可改，正文 IPC 仅当前阅读主框架可调，密钥独立且不回显',async t=>{
+ const calls=[],h=await setup(t,{netFetch:async(url,options)=>{calls.push({url,options});return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({paragraphs:[{ids:[0,1],joiners:['']}],omit:[]})}}]}));}});h.host.openSettings();
+ const settings=h.ipc.handlers.get('reader:speech-settings'),event=h.event(h.modal().webContents),layout=h.ipc.handlers.get('reader:layout');assert.equal(typeof layout,'function');
+ assert.equal((await settings(h.event(h.view.webContents),{action:'save-layout',enabled:true,baseURL:'https://wrong.example/v1',model:'bad',apiKey:'private-wrong'})).ok,false);
+ const saved=await settings(event,{action:'save-layout',enabled:true,baseURL:'https://layout.example/v1',model:'custom-agent',apiKey:'independent-agent-key'});assert.equal(saved.ok,true);assert.equal(saved.hasKey,true);assert.equal(JSON.stringify(saved).includes('independent-agent-key'),false);
+ assert.equal((await layout(h.event(h.win.webContents),{action:'format',url:h.url,text:'自编\n段落。',token:1})).ok,false);
+ const result=await layout(h.event(h.view.webContents),{action:'format',url:h.url,text:'自编\n段落。',token:1,baseURL:'https://wrong.example/v1'});assert.equal(result.ok,true);assert.equal(result.text,'自编段落。');assert.equal(calls[0].url,'https://layout.example/v1/chat/completions');assert.equal(calls[0].options.headers.Authorization,'Bearer independent-agent-key');
+});

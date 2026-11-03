@@ -41,3 +41,9 @@ test('停止取消在途请求，旧响应不能进入缓存或覆盖新请求',
 test('未启用 agent 时本地自动合并断行，不发网络请求',async()=>{
  const {LayoutAgent}=api();const agent=new LayoutAgent({settings:{public:()=>({enabled:false})},fetchImpl:async()=>{throw new Error('must not call');}});const result=await agent.format({text:'本地断\n行。\n\n下一段。'});assert.equal(result.agent,false);assert.equal(result.text,'本地断行。\n\n下一段。');
 });
+test('同时等待相同页只请求一次，取消一个订阅不影响另一个，缓存有数量上限',async()=>{
+ const {LayoutAgent}=api();let calls=0,finish;const settings={public:()=>({enabled:true,baseURL:'https://example.com/v1',model:'custom'}),getKey:()=>''},controller=new AbortController();
+ const agent=new LayoutAgent({settings,maxEntries:1,fetchImpl:async()=>{calls++;if(calls===1)return new Promise(r=>finish=r);return response(plan);}});
+ const a=agent.format({text:source,signal:controller.signal}),b=agent.format({text:source});await new Promise(r=>setImmediate(r));controller.abort();await assert.rejects(a,{name:'AbortError'});finish(response(plan));assert.equal((await b).agent,true);assert.equal(calls,1);
+ await agent.format({text:source,url:'other'});assert.equal(agent.cache.size,1);await agent.format({text:source});assert.equal(calls,3);
+});
