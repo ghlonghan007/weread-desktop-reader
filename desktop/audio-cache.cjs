@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises');const path=require('node:path');const {createHash,randomUUID}=require('node:crypto');
 const abortError=()=>new DOMException('已取消','AbortError');
-function cacheKey({book,text,model,voice}){return createHash('sha256').update(JSON.stringify(['302-v2-audio',book,text,model,voice])).digest('hex');}
+function cacheKey({book,text,model,voice,engine='302'}){return createHash('sha256').update(JSON.stringify(['v3-audio',engine,book,text,model,voice])).digest('hex');}
 const {splitAudioText}=require('../extension/core.js');
 class RollingWindow{
  constructor(){this.page=0;this.last=0;}

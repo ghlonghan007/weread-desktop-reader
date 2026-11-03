@@ -4,11 +4,12 @@ const {pathToFileURL}=require('node:url');const {randomUUID,createHash}=require(
 const {SpeechSettings,synthesize302}=require('./cloud-speech.cjs');const {AudioCache}=require('./audio-cache.cjs');
 const {AudioPlayer}=require('./audio-player.cjs');const {SpeechSession}=require('./speech-session.cjs');const {createReadAhead}=require('./read-ahead.cjs');
 const {allowedURL,isBookURL}=require('./policy.cjs');const {cropRect,recognizePNG}=require('./ocr-service.cjs');const {reflow}=require('../extension/ocr-layout.js');
-const {AgentSettings,LayoutAgent}=require('./layout-agent.cjs');
+const {AgentSettings,LayoutAgent}=require('./layout-agent.cjs');const {BreezeSpeech}=require('./breeze-speech.cjs');
 const SAMPLE='你好，这是微信读书朗读器的三零二语音测试。后续页面会提前准备，音频在本机按段播放。';
 function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{}}){
  const shellURL=pathToFileURL(path.join(__dirname,'shell.html')).href,settingsURL=pathToFileURL(path.join(__dirname,'settings.html')).href;
  const settings=new SpeechSettings({file:path.join(app.getPath('userData'),'speech-settings.json'),secure:safeStorage});
+ const breeze=new BreezeSpeech({file:path.join(app.getPath('userData'),'breeze-runtime.json'),workerPath:app.isPackaged?path.join(process.resourcesPath,'breeze-worker.py'):path.join(__dirname,'breeze-worker.py'),status});
  const cacheDir=path.join(app.getPath('temp'),'WereadReaderPreview-audio-'+randomUUID()),cache=new AudioCache({dir:cacheDir});
  const layoutSettings=new AgentSettings({file:path.join(app.getPath('userData'),'text-agent-settings.json'),secure:safeStorage}),formatter=new LayoutAgent({settings:layoutSettings,fetchImpl:(...args)=>net.fetch(...args)});
  let frontLayout=null;function cancelLayout(){frontLayout?.abort();frontLayout=null;}
@@ -63,14 +64,14 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   close:worker=>{if(!worker.isDestroyed())worker.destroy();}
  });
  // Chromium follows the user's system proxy/PAC settings; Node fetch does not.
- const synthesize=request=>synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
+ const synthesize=request=>request.engine==='breeze'?breeze.synthesize(request):synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
  const diagnostic=metrics=>{try{fs.writeFileSync(path.join(app.getPath('userData'),'cache-diagnostics.json'),JSON.stringify(metrics),{mode:0o600});}catch{}};
  const formattedReadAhead=async function*(request){for await(const next of readAhead(request)){const result=await formatter.format({text:next.text,chapter:next.chapter||'',url:next.url,signal:request.signal});yield {...next,rawText:next.text,text:result.text};}};
  const service=new SpeechSession({cache,settings,player,readAhead:formattedReadAhead,status,synthesize,diagnostic});
- const summary=()=>({rate:getRate(),cacheBytes:[...cache.entries.values()].reduce((sum,item)=>sum+item.bytes,0)});
+ const summary=()=>({rate:getRate(),breeze:breeze.info(),cacheBytes:[...cache.entries.values()].reduce((sum,item)=>sum+item.bytes,0)});
  async function sample(){
-  if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,model:config.model,voice:config.voice};
-  await cache.ensure(identity,signal=>synthesize({...identity,apiKey:settings.getKey(),signal}));
+  if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,engine:config.engine,model:config.model,voice:config.voice};
+  await cache.ensure(identity,signal=>synthesize({...identity,...(config.engine==='302'?{apiKey:settings.getKey()}:{}),signal}));
   await player.play(await cache.read(identity),{rate:1});
  }
  function openSettings(section='speech'){const tab=section==='layout'?'layout':'speech';
@@ -87,8 +88,9 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    if(request.action==='save-layout'){await layoutSettings.save(request);cancelLayout();formatter.reset();service.cancel();notify();return {ok:true,...layoutSettings.public()};}
    if(request.action==='clear-layout-key'){await layoutSettings.clearKey();cancelLayout();formatter.reset();service.cancel();notify();return {ok:true,...layoutSettings.public()};}
    if(request.action==='test-layout'){if(!layoutSettings.public().enabled)throw new Error('请先启用并保存正文 Agent。');const result=await formatter.format({text:'这是第一行，\n接着读下去。'});return {ok:true,...result};}
+   if(request.action==='check-breeze'){breeze.paths(request.breezeRoot);return {ok:true,breeze:{root:request.breezeRoot,ready:true,detail:'4bit 本地资源已就绪 · 每段生成后卸载模型'}};}
    if(request.action==='get')return {ok:true,...settings.public(),...summary()};
-   if(request.action==='save'){if(request.rate!==undefined&&(!Number.isFinite(request.rate)||request.rate<.5||request.rate>2))throw new Error('语速设置无效。');await settings.save(request);if(request.rate!==undefined)await setRate(request.rate);service.cancel();await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
+   if(request.action==='save'){if(request.rate!==undefined&&(!Number.isFinite(request.rate)||request.rate<.5||request.rate>2))throw new Error('语速设置无效。');if(request.engine==='breeze'){service.cancel();breeze.cancel();await breeze.configure(request.breezeRoot);}await settings.save(request);if(request.rate!==undefined)await setRate(request.rate);service.cancel();await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
    if(request.action==='clear-key'){await settings.clearKey();service.cancel();await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
    if(request.action==='clear-cache'){service.cancel();await cache.clear();notify();return {ok:true,...summary()};}
    if(request.action==='sample'){await sample();return {ok:true};}
@@ -130,7 +132,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  });
  const audioComplete=(event,result)=>{if(trustedShell(event))player.complete(result);};ipcMain.on('reader:audio-complete',audioComplete);
  const stopOnNavigation=(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace){cancelLayout();service.cancel();}};view.webContents.on('did-start-navigation',stopOnNavigation);
- function clean(){cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
+ function clean(){breeze.dispose();cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech','reader:layout'])ipcMain.removeHandler(channel);}
  return {openSettings,dispose,stop(){cancelLayout();formatter.cancelPending();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();}};

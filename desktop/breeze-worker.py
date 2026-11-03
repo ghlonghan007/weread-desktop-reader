@@ -1,0 +1,86 @@
+"""Private one-shot offline WAV worker. Text arrives only over stdin."""
+import argparse
+import contextlib
+import gc
+import importlib.util
+import json
+import pathlib
+import resource
+import sys
+import time
+import wave
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--runtime', required=True)
+    parser.add_argument('--output', required=True)
+    options = parser.parse_args()
+    request = json.loads(sys.stdin.buffer.readline(4097))
+    text = request.get('text')
+    if not isinstance(text, str) or not text.strip() or len(text) > 120:
+        raise ValueError('invalid text')
+    runtime = pathlib.Path(options.runtime)
+    destination = pathlib.Path(options.output)
+    temporary = destination.with_suffix('.part')
+    engine = model = None
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            spec = importlib.util.spec_from_file_location('breeze_fast', runtime / 'breeze-review/breezetts2_mac_fast.py')
+            fast = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = fast
+            spec.loader.exec_module(fast)
+            import mlx.core as mx
+            from mlx_audio.tts.utils import load_model
+            mx.set_cache_limit(256 * 1024**2)
+            args = fast.parse_args(['--model', str(runtime / 'models/Breeze-TTS-2-mlx-4bit'), '--no-play', '--runs', '1', '--depth-mode', 'cached', '--max-tokens', '2400'])
+            args.text = text
+            args.instruct = '声音自然清晰，以平稳的普通话叙述，语气亲切，保持同一个人的音色。'
+            started = time.perf_counter()
+            model = load_model(args.model)
+            mx.synchronize()
+            load_seconds = time.perf_counter() - started
+            codec = model.audio_tokenizer
+            upsample = getattr(codec, 'decode_upsample_rate', None) or codec.decoder.decode_upsample_rate
+            args.streaming_interval = (args.chunk_frames + 1e-6) * upsample / model.sample_rate
+            engine = fast.FastDepth(model, args.depth_mode)
+            engine.install()
+            engine.warmup(args.warmup_frames, args.cfg_scale, args.instruct)
+            mx.synchronize()
+            rate = int(model.sample_rate)
+            samples = frames = 0
+            final = False
+            started = time.perf_counter()
+            with wave.open(str(temporary), 'wb') as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(rate)
+                for pcm, count, final in fast.pcm_chunks(model, args):
+                    samples += len(pcm)
+                    frames += count
+                    if samples * 2 > 8 * 1024**2 - 44:
+                        raise ValueError('audio limit')
+                    wav.writeframesraw(fast.pcm16_bytes(pcm))
+            mx.synchronize()
+            if not samples or not final or frames >= args.max_tokens:
+                raise ValueError('empty or truncated audio')
+            temporary.replace(destination)
+            metrics = dict(audioSeconds=round(samples / rate, 3), sampleRate=rate,
+                           generationSeconds=round(time.perf_counter() - started, 3),
+                           loadSeconds=round(load_seconds, 3),
+                           peakRssMiB=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2, 1),
+                           mlxPeakMiB=round(mx.get_peak_memory() / 1024**2, 1))
+        print(json.dumps(metrics), flush=True)
+    finally:
+        if engine is not None:
+            engine.close()
+        del model
+        gc.collect()
+        temporary.unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception:
+        sys.exit(1)

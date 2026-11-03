@@ -64,7 +64,7 @@ test('不支持的旧引擎配置不会丢失加密密钥，重新选择引擎�
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'weread-settings-test-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const secure={isEncryptionAvailable:()=>true,encryptString:s=>Buffer.from(s).map(x=>x^0x55),decryptString:b=>Buffer.from(b).map(x=>x^0x55).toString()};
  const file=path.join(dir,'speech.json'),key='retained-test-key';
- const original=JSON.stringify({engine:'breeze',...config,encryptedKey:secure.encryptString(key).toString('base64')});
+ const original=JSON.stringify({engine:'legacy-unsupported',...config,encryptedKey:secure.encryptString(key).toString('base64')});
  await fs.writeFile(file,original);
  const settings=new SpeechSettings({file,secure,env:{}});
  assert.equal(settings.getKey(),key);assert.equal(settings.public().engine,'system');

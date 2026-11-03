@@ -25,10 +25,11 @@
   }
   advance(){if(this.index<this.sentences.length)return 'next';this.state='turning';return 'turn';}
  }
- function splitAudioText(text){
+ function splitAudioText(text,limit=600){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>600)throw new Error('Invalid audio segment limit');
   const parts=[];let current='';
   for(const line of String(text).split(/\n+/u).map(x=>x.trim()).filter(Boolean))for(const sentence of line.match(/[^。！？!?]+[。！？!?]*|[。！？!?]+/gu)||[]){
-   for(let chars=[...sentence];chars.length;){const piece=chars.splice(0,600).join('');if([...current,...piece].length>600){parts.push(current);current='';}current+=piece;}
+   for(let chars=[...sentence];chars.length;){const piece=chars.splice(0,limit).join('');if([...current,...piece].length>limit){parts.push(current);current='';}current+=piece;}
   }
   if(current)parts.push(current);return parts.filter(Boolean);
  }
