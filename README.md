@@ -2,15 +2,17 @@
 
 在电脑上登录微信读书，朗读账号可访问的书籍，读完自动翻页续读。
 
-当前已实现 Electron 桌面验证版与 Chrome/Edge 验证扩展。Mac 0.0.6 使用浅色主窗口、底部播放控制和独立正文核对窗口，保留画布书页的本机 OCR，支持本机 OCR、系统语音、302 豆包和 Gemini 3.8 Flash TTS，以及加密密钥设置和滚动磁盘音频缓存。豆包与 Gemini 已生成真实试听音频；Breeze-TTS-2 已在本机独立试跑，尚未接入应用的引擎选项。后台取页与跨章验收仍待完成；未实现进度恢复或整本导出。
+当前 Mac 0.0.7 提供 Electron 桌面版：点击朗读后自动识别、整理、播放，无需人工核对。正文 Agent 支持自定义 OpenAI 兼容 Base URL、模型和独立密钥；未启用时本地自动排版。语音继续支持系统声音、302 豆包/Gemini 3.8 Flash TTS 与滚动磁盘缓存。Breeze 已独立试跑，尚未接入。真实后台多页、跨章和进度恢复仍未全部验收。
 
 ## 使用桌面版
 
-[桌面版说明](docs/desktop-guide.md)：解压 macOS Apple 芯片包后双击 WereadReaderPreview.app，从本机最近记录或官方书架打开书，在底部检查本页、展开预览并核对后朗读。
+[桌面版说明](docs/desktop-guide.md)：解压 macOS Apple 芯片包后双击 WereadReaderPreview.app，从本机最近记录或官方书架打开书，点击底部“朗读本页”，自动识别、整理和播放。
 
 [302 语音设置与缓存说明](docs/302-voice-guide.md)：顶部“语音设置”选择模型预设、填写新密钥并保存；留空保留已有密钥。
 
 [Gemini 与 Breeze 本机实测](docs/voice-trials-2026-10-30.md)：试听、耗时、内存口径及本地试跑方法。
+
+[正文 Agent 配置说明](docs/layout-agent-guide.md)：自定义 Base URL、模型和独立密钥，支持本机免密服务。
 
 ## 开发
 
@@ -27,7 +29,7 @@ npm start
 
 ## OpenSpec
 
-当前界面变更：`apply-light-reader-interface`。302 与缓存变更为 `add-low-memory-audio-cache`；真实后台多页、跨章和长期连读验收仍未全部完成。
+当前变更：`add-configurable-layout-agent`（自动排版及一键朗读）；浅色界面变更为 `apply-light-reader-interface`。302 与缓存变更为 `add-low-memory-audio-cache`；真实后台多页、跨章和长期连读验收仍未全部完成。
 
 - [提案](openspec/changes/desktop-read-aloud-mvp/proposal.md)
 - [设计](openspec/changes/desktop-read-aloud-mvp/design.md)

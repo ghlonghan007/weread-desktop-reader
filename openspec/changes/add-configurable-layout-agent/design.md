@@ -33,3 +33,5 @@ Goals：一键准备播放；独立配置正文服务；原文保真重建；取
 ## Open Questions
 
 用户尚未提供具体服务和模型，交付配置入口并使用本机模拟兼容服务测试；不替用户猜测供应商、模型或发送计费请求。
+
+接口依据：[OpenAI Chat Completions 创建接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。用户自定义供应商的兼容性仍须通过其实际服务测试。

@@ -62,3 +62,7 @@ test('Agent 配置仅本地设置可改，正文 IPC 仅当前阅读主框架可
  assert.equal((await layout(h.event(h.win.webContents),{action:'format',url:h.url,text:'自编\n段落。',token:1})).ok,false);
  const result=await layout(h.event(h.view.webContents),{action:'format',url:h.url,text:'自编\n段落。',token:1,baseURL:'https://wrong.example/v1'});assert.equal(result.ok,true);assert.equal(result.text,'自编段落。');assert.equal(calls[0].url,'https://layout.example/v1/chat/completions');assert.equal(calls[0].options.headers.Authorization,'Bearer independent-agent-key');
 });
+test('启用正文 Agent 后检查预取仍只验证原始定位，不发送任何模型请求',async t=>{
+ let network=0,anchor;const h=await setup(t,{netFetch:async()=>{network++;throw new Error('must not request');},readAhead:async function*(request){anchor=request.text;yield {number:2,url:request.url,text:'下一页原文。'};}});h.host.openSettings();const settings=h.ipc.handlers.get('reader:speech-settings');await settings(h.event(h.modal().webContents),{action:'save-layout',enabled:true,baseURL:'https://layout.example/v1',model:'custom',apiKey:'fixture-only'});
+ const result=await h.ipc.handlers.get('reader:speech')(h.event(h.view.webContents),{action:'check-ahead',url:h.url,text:'原始断\n行。'});assert.equal(result.ok,true);assert.equal(anchor,'原始断\n行。');assert.equal(network,0);
+});

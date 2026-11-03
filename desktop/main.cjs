@@ -8,6 +8,7 @@ const {installSpeechHost}=require('./speech-host.cjs');
 const {readerBounds,ReaderLibrary,bookMetadata}=require('./ui-state.cjs');const {installReaderUI}=require('./ui-host.cjs');
 const smoke=process.argv.includes('--smoke-test');
 if(smoke)app.setPath('userData',path.join(process.cwd(),'work/smoke-profile'));
+else if(!app.isPackaged&&process.env.WEREAD_DEV_PROFILE)app.setPath('userData',path.resolve(process.env.WEREAD_DEV_PROFILE));
 else app.setPath('userData',path.join(app.getPath('appData'),'WereadReaderPreview'));
 app.setName('微信读书朗读器 · 验证版');
 const shellPath=path.join(__dirname,'shell.html'),shellURL=pathToFileURL(shellPath).href;
