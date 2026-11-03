@@ -2,7 +2,7 @@
 
 在电脑上登录微信读书，朗读账号可访问的书籍，读完自动翻页续读。
 
-当前 Mac 0.0.7 提供 Electron 桌面版：点击朗读后自动识别、整理、播放，无需人工核对。正文 Agent 支持自定义 OpenAI 兼容 Base URL、模型和独立密钥；未启用时本地自动排版。语音继续支持系统声音、302 豆包/Gemini 3.8 Flash TTS 与滚动磁盘缓存。Breeze 已独立试跑，尚未接入。真实后台多页、跨章和进度恢复仍未全部验收。
+当前 Mac 0.0.8 提供 Electron 桌面版：点击朗读后自动识别、整理、播放，无需人工核对。正文支持独立缩放（50%–150%，可恢复 100%），正文 Agent 支持自定义 OpenAI 兼容 Base URL、模型和独立密钥；未启用时本地自动排版。语音继续支持系统声音、302 豆包/Gemini 3.8 Flash TTS 与滚动磁盘缓存。Breeze 已独立试跑，尚未接入。真实后台多页、跨章和进度恢复仍未全部验收。
 
 ## 使用桌面版
 
@@ -13,6 +13,8 @@
 [Gemini 与 Breeze 本机实测](docs/voice-trials-2026-10-30.md)：试听、耗时、内存口径及本地试跑方法。
 
 [正文 Agent 配置说明](docs/layout-agent-guide.md)：自定义 Base URL、模型和独立密钥，支持本机免密服务。
+
+[正文缩放与真实 Agent 验证](docs/reader-density-2026-11-03.md)：100% / 80% OCR 对比、快捷键和当前限制。
 
 ## 开发
 
@@ -29,7 +31,7 @@ npm start
 
 ## OpenSpec
 
-当前变更：`add-configurable-layout-agent`（自动排版及一键朗读）；浅色界面变更为 `apply-light-reader-interface`。302 与缓存变更为 `add-low-memory-audio-cache`；真实后台多页、跨章和长期连读验收仍未全部完成。
+当前变更：`improve-reader-density`（正文缩放及实际 Agent 验证）；`add-configurable-layout-agent`（自动排版及一键朗读）已完成；浅色界面变更为 `apply-light-reader-interface`。302 与缓存变更为 `add-low-memory-audio-cache`；真实后台多页、跨章和长期连读验收仍未全部完成。
 
 - [提案](openspec/changes/desktop-read-aloud-mvp/proposal.md)
 - [设计](openspec/changes/desktop-read-aloud-mvp/design.md)
