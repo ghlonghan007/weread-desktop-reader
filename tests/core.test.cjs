@@ -38,3 +38,5 @@ test('非法暂停、继续和事件无副作用',()=>{
  const p=new Playback();p.pause();assert.equal(p.resume(),'ignore');
  assert.equal(p.end(0,0),'ignore');
 });
+
+test('同页比较容忍 OCR 标点断行差异，正文汉字、数字和顺序变化不视作命中',()=>{const {samePageText}=require('../extension/core.js');const a='这是用于测试的第一段正文，保留所有文字和数字123。第二段继续讲述同一件事情，请保持原始顺序。';const b=a.replace('，','').replace('。','\n').replace('123','１２３');assert.equal(samePageText(a,b),true);assert.equal(samePageText(a,a.replace('第一','第二')),false);assert.equal(samePageText(a,a.replace('123','124')),false);assert.equal(samePageText('，。',''),false);assert.equal(samePageText('短文。','短文'),false);});
