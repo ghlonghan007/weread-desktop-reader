@@ -33,6 +33,12 @@
   }
   if(current)parts.push(current);return parts.filter(Boolean);
  }
- const api={split,splitAudioText,Playback};
+ function samePageText(a,b){
+  if(typeof a!=='string'||typeof b!=='string'||!a.trim()||!b.trim())return false;
+  if(a.replace(/\s/gu,'')===b.replace(/\s/gu,''))return true;
+  const clean=value=>value.normalize('NFKC').replace(/[\s，,。.!！?？；;:：“”‘’"'「」『』、（）()【】\[\]《》〈〉…·]/gu,'');
+  const x=clean(a),y=clean(b);return x.length>=32&&x===y;
+ }
+ const api={split,splitAudioText,samePageText,Playback};
  if(typeof module!=='undefined')module.exports=api;else root.WeReadCore=api;
 })(globalThis);

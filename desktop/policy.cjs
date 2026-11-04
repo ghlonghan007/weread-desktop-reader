@@ -7,4 +7,5 @@ function isBookURL(value){
  if(!allowedURL(value))return false;
  const u=new URL(value);return u.hostname==='weread.qq.com'&&/^\/web\/reader\/[^/]+\/?$/.test(u.pathname);
 }
-module.exports={allowedURL,isBookURL};
+function bookIdentity(value){if(!isBookURL(value))throw new Error('书籍链接无效。');const pathname=new URL(value).pathname.replace(/\/$/,'');const part=pathname.slice('/web/reader/'.length),match=part.match(/^([a-f0-9]{23})k[a-f0-9]+$/i);return match?'/web/reader/'+match[1].toLowerCase():pathname;}
+module.exports={allowedURL,isBookURL,bookIdentity};

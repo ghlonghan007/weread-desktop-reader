@@ -21,7 +21,7 @@ test('播放时依次准备2–6页，第4页仅新增7–10页，已合成页�
  const readAhead=async function*({page,last}){reads.push([page,last]);for(let n=page+1;n<=last;n++)yield {number:n,url,text:`第${n}页。`};};
  const h=await setup(t,{readAhead});await h.service.begin({url,text:'第1页。',token:1});await h.service.waitForPrefetch();
  for(let n=2;n<=4;n++){await h.service.begin({url,text:`第${n}页。`,token:n,continuous:true});await h.service.waitForPrefetch();}
- assert.equal(h.calls.length,10);assert.equal(new Set(h.calls).size,10);assert.deepEqual(reads,[[1,6],[4,10]]);
+ assert.equal(h.calls.length,10);assert.equal(new Set(h.calls).size,10);assert.deepEqual(reads,[[1,6],[6,10]]);
 });
 test('暂停发生在合成期间，音频就绪仍保持暂停',async(t)=>{
  let release;const h=await setup(t,{synthesize:()=>new Promise(resolve=>release=()=>resolve(Buffer.from('sample')))});
