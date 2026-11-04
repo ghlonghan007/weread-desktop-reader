@@ -36,7 +36,7 @@
  function samePageText(a,b){
   if(typeof a!=='string'||typeof b!=='string'||!a.trim()||!b.trim())return false;
   if(a.replace(/\s/gu,'')===b.replace(/\s/gu,''))return true;
-  const clean=value=>value.normalize('NFKC').replace(/[\s，,。.!！?？；;:：“”‘’"'「」『』、（）()【】\[\]《》〈〉…·]/gu,'');
+  const clean=value=>value.normalize('NFKC').replace(/(?<=\p{N})[.,:;](?=\p{N})/gu,char=>String.fromCharCode(0xe000+char.charCodeAt(0))).replace(/[\s，,。.!！?？；;:：“”‘’"'「」『』、（）()【】\[\]《》〈〉…·]/gu,'');
   const x=clean(a),y=clean(b);return x.length>=32&&x===y;
  }
  const api={split,splitAudioText,samePageText,Playback};
