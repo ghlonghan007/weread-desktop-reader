@@ -20,8 +20,8 @@ class SpeechSession{
    s={book,signature,config,controller:new AbortController(),window:new RollingWindow(),pages:new Map(),current:0,blocked:false,generated:0,generatedKeys:new Set(),windowHistory:[],recentPlaybacks:[],failures:new Map()};this.session=s;number=1;expected=null;
    const saved=this.prepared;if(saved?.book===book&&saved.signature===signature){const found=saved.pages.find(p=>samePageText(p.rawText||p.text,rawText));if(found)for(const p of saved.pages)if(p.number>=found.number&&p.number<=found.number+5)s.pages.set(p.number-found.number+1,{...p,number:p.number-found.number+1});expected=s.pages.get(1);}
   }
-  s.current=number;s.token=token;s.url=url;s.navigation=null;s.window.enter(number);s.windowHistory.push({page:number,last:s.window.last});s.windowHistory=s.windowHistory.slice(-20);s.waiting=prebuffer===true&&!continuous;this.player.resume();
-  const page=expected?{...expected,number,url,rawText}:this.page(s,number,text,url,rawText);s.pages.set(number,page);
+  s.current=number;s.token=token;s.url=url;s.navigation=null;s.window.enter(number);s.windowHistory.push({page:number,last:s.window.last});s.windowHistory=s.windowHistory.slice(-20);this.player.resume();
+  const page=expected?{...expected,number,url,rawText}:this.page(s,number,text,url,rawText);s.pages.set(number,page);s.waiting=prebuffer===true&&!continuous&&!page.identities.every(identity=>this.cache.entries.has(cacheKey(identity)));
   for(const [n] of s.pages)if(n<s.window.first||n>s.window.last)s.pages.delete(n);
   await this.cache.retain([...s.pages.values()].flatMap(p=>p.identities.map(cacheKey)));
   if(this.session!==s)throw cancelled();
