@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('reader',Object.freeze({
  getContext:()=>ipcRenderer.invoke('reader:ui-context'),
  panelCommand:command=>ipcRenderer.invoke('reader:panel-command',command),
  onContext:callback=>{ipcRenderer.on('reader:ui-context',(_event,value)=>callback(value));},
+ onCache:callback=>{ipcRenderer.on('reader:cache-state',(_event,value)=>callback(value));},
  onPanel:callback=>{ipcRenderer.on('reader:panel-state',(_event,value)=>callback(value));},
  onAudio:callback=>{ipcRenderer.on('reader:audio',(_event,command)=>callback(command));},
  audioComplete:result=>ipcRenderer.send('reader:audio-complete',result),

@@ -25,7 +25,7 @@ class SpeechSession{
   for(const [n] of s.pages)if(n<s.window.first||n>s.window.last)s.pages.delete(n);
   await this.cache.retain([...s.pages.values()].flatMap(p=>p.identities.map(cacheKey)));
   if(this.session!==s)throw cancelled();
-  for(const identity of page.identities)this.ensure(s,identity,number).catch(()=>{});
+  for(const prepared of [...s.pages.values()].filter(p=>p.number>=number).sort((a,b)=>a.number-b.number))for(const identity of prepared.identities)this.ensure(s,identity,prepared.number).catch(()=>{});
   this.notify();this.refill(s);return {count:page.identities.length,page:number,last:s.window.last,text:page.text,buffering:s.waiting};
  }
  page(s,number,text,url,rawText=text){return {number,text,url,rawText,identities:splitAudioText(text,s.config.engine==='breeze'?120:600).map(part=>({book:s.book,text:part,engine:s.config.engine,model:s.config.model,voice:s.config.voice}))};}

@@ -28,7 +28,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    function cancel(){finish(new DOMException('已取消','AbortError'));}
    function closed(){finish(new Error('后台阅读视图已关闭。'));}
    function reply(event,payload){if(event.sender!==worker.webContents||event.senderFrame!==worker.webContents.mainFrame||payload?.nonce!==nonce)return;const result=payload.response;
-    if(!result||typeof result.url!=='string'||result.url!==worker.webContents.getURL()||!isBookURL(result.url)||typeof result.text!=='string'||result.text.length>50000){finish(new Error('后台页面响应无效。'));return;}finish(null,result);
+    if(!result||typeof result.url!=='string'||(action!=='next'&&result.url!==worker.webContents.getURL())||!isBookURL(result.url)||typeof result.text!=='string'||result.text.length>50000){finish(new Error('后台页面响应无效。'));return;}finish(null,result);
    }
    ipcMain.on('reader:prefetch-response',reply);signal?.addEventListener('abort',cancel,{once:true});worker.once('closed',closed);worker.webContents.send('reader:prefetch-request',{nonce,action});
   });
@@ -67,7 +67,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const synthesize=request=>request.engine==='breeze'?breeze.synthesize(request):synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
  const diagnostic=metrics=>{try{fs.writeFileSync(path.join(app.getPath('userData'),'cache-diagnostics.json'),JSON.stringify(metrics),{mode:0o600});}catch{}};
  const formattedReadAhead=async function*(request){for await(const next of readAhead(request)){const result=await formatter.format({text:next.text,chapter:next.chapter||'',url:next.url,signal:request.signal});yield {...next,rawText:next.text,text:result.text};}};
- const service=new SpeechSession({cache,settings,player,readAhead:formattedReadAhead,status,synthesize,diagnostic});
+ const service=new SpeechSession({cache,settings,player,readAhead:formattedReadAhead,status,synthesize,diagnostic,onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('reader:cache-state',progress);}});
  const summary=()=>({rate:getRate(),breeze:breeze.info(),cacheBytes:[...cache.entries.values()].reduce((sum,item)=>sum+item.bytes,0)});
  async function sample(){
   if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,engine:config.engine,model:config.model,voice:config.voice};
@@ -85,14 +85,14 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   if(!trustedSettings(event)||!request||typeof request.action!=='string')return {ok:false,error:'语音设置请求无效。'};
   try{
    if(request.action==='get-layout')return {ok:true,...layoutSettings.public()};
-   if(request.action==='save-layout'){await layoutSettings.save(request);cancelLayout();formatter.reset();service.cancel();notify();return {ok:true,...layoutSettings.public()};}
-   if(request.action==='clear-layout-key'){await layoutSettings.clearKey();cancelLayout();formatter.reset();service.cancel();notify();return {ok:true,...layoutSettings.public()};}
+   if(request.action==='save-layout'){await layoutSettings.save(request);cancelLayout();formatter.reset();service.cancel({forget:true});notify();return {ok:true,...layoutSettings.public()};}
+   if(request.action==='clear-layout-key'){await layoutSettings.clearKey();cancelLayout();formatter.reset();service.cancel({forget:true});notify();return {ok:true,...layoutSettings.public()};}
    if(request.action==='test-layout'){if(!layoutSettings.public().enabled)throw new Error('请先启用并保存正文 Agent。');const result=await formatter.format({text:'这是第一行，\n接着读下去。'});return {ok:true,...result};}
    if(request.action==='check-breeze'){breeze.paths(request.breezeRoot);return {ok:true,breeze:{root:request.breezeRoot,ready:true,detail:'4bit 本地资源已就绪 · 每段生成后卸载模型'}};}
    if(request.action==='get')return {ok:true,...settings.public(),...summary()};
-   if(request.action==='save'){if(request.rate!==undefined&&(!Number.isFinite(request.rate)||request.rate<.5||request.rate>2))throw new Error('语速设置无效。');if(request.engine==='breeze'){service.cancel();breeze.cancel();await breeze.configure(request.breezeRoot);}await settings.save(request);if(request.rate!==undefined)await setRate(request.rate);service.cancel();await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
-   if(request.action==='clear-key'){await settings.clearKey();service.cancel();await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
-   if(request.action==='clear-cache'){service.cancel();await cache.clear();notify();return {ok:true,...summary()};}
+   if(request.action==='save'){if(request.rate!==undefined&&(!Number.isFinite(request.rate)||request.rate<.5||request.rate>2))throw new Error('语速设置无效。');if(request.engine==='breeze'){service.cancel();breeze.cancel();await breeze.configure(request.breezeRoot);}await settings.save(request);if(request.rate!==undefined)await setRate(request.rate);service.cancel({forget:true});await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
+   if(request.action==='clear-key'){await settings.clearKey();service.cancel({forget:true});await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
+   if(request.action==='clear-cache'){service.cancel({forget:true});await cache.clear();notify();return {ok:true,...summary()};}
    if(request.action==='sample'){await sample();return {ok:true};}
    return {ok:false,error:'不支持的语音设置操作。'};
   }catch(error){return {ok:false,error:error.name==='AbortError'?(request.action==='test-layout'?'排版测试已停止。':'试听已停止。'):error.message};}
@@ -113,12 +113,16 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   try{
    switch(request.action){
     case 'status':return {ok:true,...settings.public()};
+    case 'cached-page':return {ok:true,...service.cachedPage(request)};
+    case 'peek-next':return {ok:true,...service.peekNext(request)};
+    case 'wait-buffer':await service.waitBuffer(request);return {ok:true};
+    case 'play-now':service.playNow(request);return {ok:true};
     case 'begin':return {ok:true,...await service.begin(request)};
     case 'speak':await service.speak(request);return {ok:true};
     case 'check-ahead':{
      if(typeof request.text!=='string'||!request.text.trim()||request.text.length>50000)throw new Error('请先确认当前页正文。');
      preflight?.abort();const controller=new AbortController();preflight=controller;
-     try{let found=false;for await(const next of readAhead({page:1,last:2,url:request.url,text:request.text,signal:controller.signal})){found=true;break;}if(!found)throw new Error('未找到可读取的下一页。');return {ok:true};}
+     try{let found=0;for await(const next of readAhead({page:1,last:6,url:request.url,text:request.text,signal:controller.signal}))found++;if(!found)throw new Error('未找到可读取的下一页。');return {ok:true,pages:found};}
      catch(error){if(error.diagnostics)diagnostic(error.diagnostics);throw error;}
      finally{if(preflight===controller)preflight=null;}
     }
@@ -135,6 +139,6 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  function clean(){breeze.dispose();cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech','reader:layout'])ipcMain.removeHandler(channel);}
- return {openSettings,dispose,stop(){cancelLayout();formatter.cancelPending();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();}};
+ return {openSettings,dispose,stop(){cancelLayout();formatter.cancelPending();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel({forget:true});}};
 }
 module.exports={installSpeechHost};
