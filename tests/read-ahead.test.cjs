@@ -35,3 +35,5 @@ test('停止取消当前音频；生成期间暂停状态随新音频下发',asy
 });
 
 test('同页 OCR 只有标点断行变化时可对齐，并允许同书跨章预取',async()=>{const first='这是第一段具有足够长度的原始正文，我们保留所有汉字和顺序。接着是第二段，用于识别同页的稳定锚点。';const chapter='https://weread.qq.com/web/reader/8b9329607186dc198b9bdabkb73329202a0b73ce398cadd',nextURL='https://weread.qq.com/web/reader/8b9329607186dc198b9bdabkfa732c302a4fa7cdfad12d3';let n=0;const read=createReadAhead({open:async()=>({}),inspect:async()=>({status:'ready',text:n?'下一章完全不同的正文。':first.replaceAll('，','').replaceAll('。','\n'),url:n?nextURL:chapter,nextFound:true}),advance:async()=>n++,close:()=>{},delay:async()=>{}});const pages=[];for await(const p of read({page:1,last:2,url:chapter,text:first}))pages.push(p);assert.equal(pages.length,1);assert.equal(pages[0].url,nextURL);});
+
+test('后台从章首打开时先有限定位当前第3页，再预取第4至8页',async()=>{let current=1;const read=createReadAhead({open:async()=>({}),inspect:async()=>({status:'ready',text:`正文第${current}页。`,url,nextFound:true}),advance:async()=>current++,close:()=>{},delay:async()=>{}});const result=[];for await(const p of read({page:3,last:8,url,text:'正文第3页。'}))result.push(p.text);assert.deepEqual(result,['正文第4页。','正文第5页。','正文第6页。','正文第7页。','正文第8页。']);});
