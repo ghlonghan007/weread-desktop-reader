@@ -20,7 +20,7 @@
  document.documentElement.append(host);
  const $=id=>ui.getElementById(id),synth=window.speechSynthesis;
  const automatic=typeof globalThis.WeReadNativeLayout==='function';
- const engine=new WeReadCore.Playback();let page=null,voices=[],active=null,turnTimer=null,cloud=false,speechReady=Promise.resolve(),speechConfig={},navigationPending=false,recoveryStarted=false;
+ const engine=new WeReadCore.Playback();let page=null,voices=[],active=null,turnTimer=null,cloud=false,speechReady=Promise.resolve(),speechConfig={},navigationPending=false,recoveryStarted=false,recoveryPending=false;
  function publish(){if(!globalThis.WeReadPublishPanel)return;globalThis.WeReadPublishPanel({url:location.href,state:engine.state,ready:page?.status==='ready',text:page?.status==='ready'?page.text:'',status:$('status').textContent,confirmed:$('confirmed').checked===true,source:page?.source||'dom',automatic,prebuffer:$('prebuffer').checked===true,formatted:page?.formatted===true,layoutAgent:page?.layoutAgent===true,cloud,hasKey:speechConfig.hasKey===true,engine:speechConfig.engine||'system',model:speechConfig.engine==='breeze'?'Breeze-TTS-2-4bit':speechConfig.model||'',voice:speechConfig.engine==='breeze'?'narration-seed42-v1':speechConfig.voice||'',rate:Number($('rate').value),auto:$('auto').checked===true,nextFound:page?.nextFound===true,index:engine.index,count:engine.sentences.length,voiceIndex:Number($('voice').value)||0,voices:voices.map(v=>({name:v.name,local:v.localService===true}))});}
  const status=s=>{$('status').textContent=s;publish();};
  const visible=el=>{
@@ -59,10 +59,10 @@
  }
  function native(request){return globalThis.WeReadNativeSpeech({...request,url:location.href});}
  function layoutNative(request){return globalThis.WeReadNativeLayout({...request,url:location.href});}
- function cancel(message,notifyNative=true){if(notifyNative)navigationPending=false;engine.stop();if(automatic&&notifyNative)void layoutNative({action:'cancel'}).catch(()=>{});clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);else publish();}
+ function cancel(message,notifyNative=true){if(notifyNative){navigationPending=false;recoveryPending=false;}engine.stop();if(automatic&&notifyNative)void layoutNative({action:'cancel'}).catch(()=>{});clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);else publish();}
  function loadSpeech(){
   if(!globalThis.WeReadNativeSpeech)return;
-  speechReady=native({action:'status'}).then(result=>{speechConfig=result||{};if(Number.isFinite(result?.rate)&&result.rate>=.5&&result.rate<=2){$('rate').value=String(result.rate);$('speed').textContent=Number(result.rate).toFixed(1)+'×';}cloud=['302','breeze'].includes(result?.engine);$('backend').textContent=result?.engine==='breeze'?'本地 Breeze · 离线 4bit':cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;publish();if(result?.continuation?.auto&&automatic&&!recoveryStarted){recoveryStarted=true;void (async()=>{await speechReady;$('auto').checked=true;$('prebuffer').checked=result.continuation.prebuffer!==false;if(await refresh(true))startPage(true);else cancel('跨章正文尚未就绪，已停止。');})();}}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
+  speechReady=native({action:'status'}).then(result=>{speechConfig=result||{};if(Number.isFinite(result?.rate)&&result.rate>=.5&&result.rate<=2){$('rate').value=String(result.rate);$('speed').textContent=Number(result.rate).toFixed(1)+'×';}cloud=['302','breeze'].includes(result?.engine);$('backend').textContent=result?.engine==='breeze'?'本地 Breeze · 离线 4bit':cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;publish();if(result?.continuation?.auto&&automatic&&!recoveryStarted){recoveryStarted=true;recoveryPending=true;void (async()=>{await speechReady;$('auto').checked=true;$('prebuffer').checked=result.continuation.prebuffer!==false;for(let attempt=0;attempt<10&&recoveryPending;attempt++){if(await refresh(true)){if(recoveryPending){recoveryPending=false;startPage(true);}return;}if(!recoveryPending||read().status==='blocked')break;await new Promise(resolve=>setTimeout(resolve,500));}if(recoveryPending)cancel('跨章正文尚未就绪，已停止。');})();}}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
  }
  globalThis.WeReadSpeechSettingsChanged=()=>{page=null;$('confirmed').checked=false;cancel('语音设置已变化，请重新检查正文。',false);loadSpeech();};
  globalThis.WeReadSpeechStopped=()=>cancel('当前朗读已停止。',false);
@@ -85,6 +85,7 @@
    let next=read();
    if(['unsupported','loading'].includes(next.status)&&globalThis.WeReadNativeOCR&&next.root){engine.state='extracting';status('正在使用 Mac 本机 OCR 识别当前书页…');next=await recognize(next,token);if(!next){if(token===engine.generation){engine.state='idle';status('识别期间页面发生变化，请重新开始。');}return false;}}
    if(token!==engine.generation)return false;
+   if(next.status==='ready'&&preserveSession===true&&cloud){const expected=await native({action:'peek-next',text:next.text});if(token!==engine.generation)return false;if(expected?.known&&!expected.matched){engine.state='idle';status('正在等待跨章正文加载完成…');return false;}}
    if(next.status==='ready'&&automatic){next=await prepareText(next,token);if(!next)return false;}
    if(token!==engine.generation)return false;
    engine.state='idle';page=next;$('preview').value=page.text;
