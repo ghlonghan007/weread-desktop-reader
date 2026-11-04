@@ -20,7 +20,7 @@
  document.documentElement.append(host);
  const $=id=>ui.getElementById(id),synth=window.speechSynthesis;
  const automatic=typeof globalThis.WeReadNativeLayout==='function';
- const engine=new WeReadCore.Playback();let page=null,voices=[],active=null,turnTimer=null,cloud=false,speechReady=Promise.resolve(),speechConfig={};
+ const engine=new WeReadCore.Playback();let page=null,voices=[],active=null,turnTimer=null,cloud=false,speechReady=Promise.resolve(),speechConfig={},navigationPending=false,recoveryStarted=false;
  function publish(){if(!globalThis.WeReadPublishPanel)return;globalThis.WeReadPublishPanel({url:location.href,state:engine.state,ready:page?.status==='ready',text:page?.status==='ready'?page.text:'',status:$('status').textContent,confirmed:$('confirmed').checked===true,source:page?.source||'dom',automatic,prebuffer:$('prebuffer').checked===true,formatted:page?.formatted===true,layoutAgent:page?.layoutAgent===true,cloud,hasKey:speechConfig.hasKey===true,engine:speechConfig.engine||'system',model:speechConfig.engine==='breeze'?'Breeze-TTS-2-4bit':speechConfig.model||'',voice:speechConfig.engine==='breeze'?'narration-seed42-v1':speechConfig.voice||'',rate:Number($('rate').value),auto:$('auto').checked===true,nextFound:page?.nextFound===true,index:engine.index,count:engine.sentences.length,voiceIndex:Number($('voice').value)||0,voices:voices.map(v=>({name:v.name,local:v.localService===true}))});}
  const status=s=>{$('status').textContent=s;publish();};
  const visible=el=>{
@@ -59,17 +59,17 @@
  }
  function native(request){return globalThis.WeReadNativeSpeech({...request,url:location.href});}
  function layoutNative(request){return globalThis.WeReadNativeLayout({...request,url:location.href});}
- function cancel(message,notifyNative=true){engine.stop();if(automatic&&notifyNative)void layoutNative({action:'cancel'}).catch(()=>{});clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);else publish();}
+ function cancel(message,notifyNative=true){if(notifyNative)navigationPending=false;engine.stop();if(automatic&&notifyNative)void layoutNative({action:'cancel'}).catch(()=>{});clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);else publish();}
  function loadSpeech(){
   if(!globalThis.WeReadNativeSpeech)return;
-  speechReady=native({action:'status'}).then(result=>{speechConfig=result||{};cloud=['302','breeze'].includes(result?.engine);$('backend').textContent=result?.engine==='breeze'?'本地 Breeze · 离线 4bit':cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;publish();}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
+  speechReady=native({action:'status'}).then(result=>{speechConfig=result||{};if(Number.isFinite(result?.rate)&&result.rate>=.5&&result.rate<=2){$('rate').value=String(result.rate);$('speed').textContent=Number(result.rate).toFixed(1)+'×';}cloud=['302','breeze'].includes(result?.engine);$('backend').textContent=result?.engine==='breeze'?'本地 Breeze · 离线 4bit':cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;publish();if(result?.continuation?.auto&&automatic&&!recoveryStarted){recoveryStarted=true;void (async()=>{await speechReady;$('auto').checked=true;$('prebuffer').checked=result.continuation.prebuffer!==false;if(await refresh(true))startPage(true);else cancel('跨章正文尚未就绪，已停止。');})();}}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
  }
  globalThis.WeReadSpeechSettingsChanged=()=>{page=null;$('confirmed').checked=false;cancel('语音设置已变化，请重新检查正文。',false);loadSpeech();};
  globalThis.WeReadSpeechStopped=()=>cancel('当前朗读已停止。',false);
  async function prepareText(raw,token){
   if(!automatic)return raw;
   await speechReady;if(token!==engine.generation)return null;
-  if(cloud){const cached=await native({action:'cached-page',text:raw.text});if(token!==engine.generation)return null;if(cached?.ok&&cached.matched&&typeof cached.text==='string'&&cached.text.length<=50000){if(!matches(raw,read()))throw new Error('页面发生变化，请重新开始。');if(raw.source==='ocr'){const check=await captureNative(raw,token,true);if(token!==engine.generation)return null;if(!check?.ok||check.hash!==raw.hash)throw new Error('书页画面已变化，请重新开始。');}return {...raw,rawText:raw.text,text:cached.text,formatted:true,layoutAgent:true};}}
+  if(cloud){const cached=await native({action:'cached-page',text:raw.text});if(token!==engine.generation)return null;if(cached?.ok&&cached.matched&&typeof cached.text==='string'&&cached.text.length<=50000){if(!matches(raw,read()))throw new Error('页面发生变化，请重新开始。');if(raw.source==='ocr'){const check=await captureNative(raw,token,true);if(token!==engine.generation)return null;if(!check?.ok||check.hash!==raw.hash)throw new Error('书页画面已变化，请重新开始。');}return {...raw,rawText:raw.text,text:cached.text,formatted:true,layoutAgent:cached.agent===true};}}
   engine.state='formatting';status('正在自动整理正文…');
   const result=await layoutNative({action:'format',text:raw.text,chapter:(document.title||'').split(/\s+-\s+/u)[1]||'',token});
   if(token!==engine.generation)return null;
@@ -78,8 +78,8 @@
   if(raw.source==='ocr'){const check=await captureNative(raw,token,true);if(token!==engine.generation)return null;if(!check?.ok||check.hash!==raw.hash)throw new Error('整理期间书页画面已变化，请重新开始。');}
   return {...raw,rawText:raw.text,text:result.text,formatted:true,layoutAgent:result.agent===true};
  }
- async function refresh(){
-  cancel();page=null;const token=engine.generation;
+ async function refresh(preserveSession=false){
+  cancel(undefined,preserveSession!==true);page=null;const token=engine.generation;
   $('confirmed').checked=false;$('preview').value='';
   try{
    let next=read();
@@ -92,7 +92,7 @@
    status(`${labels[page.status]}\n正文 ${page.text.length} 字；下一页按钮：${page.nextFound?'找到候选':'未确认'}；中文声音 ${voices.length} 个`);return page.status==='ready';
   }catch(error){if(token===engine.generation){engine.state='idle';page=null;$('preview').value='';status(error.message||'正文整理失败，请重试。');}return false;}
  }
- async function nextPage(raw,token,cached=null){if(!automatic){page=raw;$('preview').value=page.text;startPage(true);return;}try{if(cloud&&!cached)cached=await native({action:'peek-next',text:raw.text});if(token!==engine.generation)return;const prepared=cached?.ok&&cached.matched&&typeof cached.text==='string'&&cached.text.length<=50000?{...raw,rawText:raw.text,text:cached.text,formatted:true,layoutAgent:true}:await prepareText(raw,token);if(token!==engine.generation||!prepared)return;page=prepared;$('preview').value=page.text;startPage(true);}catch(error){if(token===engine.generation)invalidate(error.message||'下一页整理未完成，已停止。');}}
+ async function nextPage(raw,token,cached=null){navigationPending=false;if(!automatic){page=raw;$('preview').value=page.text;startPage(true);return;}try{if(cloud&&!cached)cached=await native({action:'peek-next',text:raw.text});if(token!==engine.generation)return;const prepared=cached?.ok&&cached.matched&&typeof cached.text==='string'&&cached.text.length<=50000?{...raw,rawText:raw.text,text:cached.text,formatted:true,layoutAgent:cached.agent===true}:await prepareText(raw,token);if(token!==engine.generation||!prepared)return;page=prepared;$('preview').value=page.text;startPage(true);}catch(error){if(token===engine.generation)invalidate(error.message||'下一页整理未完成，已停止。');}}
  function loadVoices(){
   const previous=$('voice').value;voices=(synth?.getVoices()||[]).filter(v=>/^zh|^cmn/i.test(v.lang));
   $('voice').replaceChildren();
@@ -129,11 +129,11 @@
   if(result==='next')speak();
   if(result==='turn')turn();
  }
- function turn(){
+ async function turn(){
   if(!$('auto').checked){cancel('本页朗读完成。',!cloud);return;}
   const now=read();
   if(!matches(page,now)||!now.next){cancel('无法确认页面或下一页按钮，请手动翻页并重新检查。');return;}
-  const token=engine.generation,old=page;status('等待翻页完成…');now.next.click();
+  const token=engine.generation,old=page;status('等待翻页完成…');if(cloud){const result=await native({action:'prepare-turn',token,auto:true,prebuffer:$('prebuffer').checked===true});if(token!==engine.generation)return;if(!result?.ok){cancel(result?.error||'翻页准备未完成。');return;}navigationPending=true;}now.next.click();
   if(old.source==='ocr'){void waitOCR(old,token);return;}
   const deadline=Date.now()+10000;let candidate=null,stableSince=0;
   function wait(){
@@ -211,6 +211,6 @@
  observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['src','style','class']});
  window.addEventListener('resize',()=>{if(page||['extracting','formatting'].includes(engine.state))invalidate('窗口大小已变化，请重新检查本页。');});
  document.addEventListener('scroll',e=>{if((page?.source==='ocr'||['extracting','formatting'].includes(engine.state))&&!e.composedPath().includes(host))invalidate('页面滚动后请重新检查正文。');},true);
- window.addEventListener('pagehide',()=>{cancel();observer.disconnect();});
+ window.addEventListener('pagehide',()=>{cancel(undefined,!navigationPending);observer.disconnect();});
  synth?.addEventListener('voiceschanged',loadVoices);loadVoices();loadSpeech();
 })();

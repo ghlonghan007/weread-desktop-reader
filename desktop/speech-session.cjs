@@ -6,7 +6,7 @@ class SpeechSession{
  config(){const config=this.settings.public();if(config.engine==='breeze')return {...config,model:'Breeze-TTS-2-4bit',voice:'narration-seed42-v1'};if(config.engine!=='302'||!config.hasKey)throw new Error('请先在语音设置中填写 302 API Key 并选择 302。');return config;}
  signature(config){return JSON.stringify([config.engine,config.model,config.voice]);}
  cancel({forget=false}={}){const s=this.session;if(s){this.prepared=forget?null:{book:s.book,signature:s.signature,pages:[...s.pages.values()].slice(-10)};s.controller.abort();}if(forget)this.prepared=null;this.session=null;this.cache.cancelPending();this.player.stop();this.notify();}
- progress(){const s=this.session;if(!s)return {current:0,last:0,knownPages:0,readyPages:[],waiting:false,blocked:false};const pages=[...s.pages.values()].filter(p=>p.number>=s.current&&p.number<=s.window.last);return {current:s.current,last:s.window.last,knownPages:pages.length,readyPages:pages.filter(p=>p.identities.every(i=>this.cache.entries.has(cacheKey(i)))).map(p=>p.number),waiting:s.waiting===true,blocked:s.blocked,error:s.error||'',generatedSegments:s.generated,lastPlayback:s.lastPlayback||null};}
+ progress(){const s=this.session;if(!s)return {current:0,last:0,knownPages:0,readyPages:[],waiting:false,blocked:false};const pages=[...s.pages.values()].filter(p=>p.number>=s.current&&p.number<=s.window.last);return {current:s.current,last:s.window.last,knownPages:pages.length,readyPages:pages.filter(p=>p.identities.every(i=>this.cache.entries.has(cacheKey(i)))).map(p=>p.number),waiting:s.waiting===true,blocked:s.blocked,error:s.error||'',generatedSegments:s.generated,duplicateGenerations:s.duplicateGenerations||0,windowHistory:s.windowHistory||[],recentPlaybacks:s.recentPlaybacks||[],lastPlayback:s.lastPlayback||null};}
  notify(){this.onProgress(this.progress());}
  cachedPage({url,text}){if(!isBookURL(url)||typeof text!=='string'||!text.trim()||text.length>50000)return {matched:false};const config=this.config(),signature=this.signature(config),book=bookIdentity(url),sources=[this.session,this.prepared].filter(x=>x&&x.book===book&&x.signature===signature);for(const source of sources){const pages=source.pages instanceof Map?[...source.pages.values()]:source.pages;const found=pages.find(p=>samePageText(p.rawText||p.text,text));if(found)return {matched:true,text:found.text,rawText:found.rawText||found.text};}return {matched:false};}
  peekNext({url,text}){const s=this.session;if(!s||!isBookURL(url)||bookIdentity(url)!==s.book||typeof text!=='string'||text.length>50000)return {matched:false};const found=s.pages.get(s.current+1);return found&&samePageText(found.rawText||found.text,text)?{matched:true,text:found.text}: {matched:false};}
@@ -17,10 +17,10 @@ class SpeechSession{
   const book=bookIdentity(url),signature=this.signature(config);let s=this.session,number=s?.current+1,expected=continuous&&s?.pages.get(number);
   if(!s||!continuous||s.book!==book||s.signature!==signature||(expected&&!samePageText(expected.rawText||expected.text,rawText))){
    const differentBook=s&&s.book!==book;this.cancel();if(differentBook)await this.cache.clear();
-   s={book,signature,config,controller:new AbortController(),window:new RollingWindow(),pages:new Map(),current:0,blocked:false,generated:0,failures:new Map()};this.session=s;number=1;expected=null;
+   s={book,signature,config,controller:new AbortController(),window:new RollingWindow(),pages:new Map(),current:0,blocked:false,generated:0,generatedKeys:new Set(),windowHistory:[],recentPlaybacks:[],failures:new Map()};this.session=s;number=1;expected=null;
    const saved=this.prepared;if(saved?.book===book&&saved.signature===signature){const found=saved.pages.find(p=>samePageText(p.rawText||p.text,rawText));if(found)for(const p of saved.pages)if(p.number>=found.number&&p.number<=found.number+5)s.pages.set(p.number-found.number+1,{...p,number:p.number-found.number+1});expected=s.pages.get(1);}
   }
-  s.current=number;s.token=token;s.url=url;s.window.enter(number);s.waiting=prebuffer===true&&!continuous;this.player.resume();
+  s.current=number;s.token=token;s.url=url;s.navigation=null;s.window.enter(number);s.windowHistory.push({page:number,last:s.window.last});s.windowHistory=s.windowHistory.slice(-20);s.waiting=prebuffer===true&&!continuous;this.player.resume();
   const page=expected?{...expected,number,url,rawText}:this.page(s,number,text,url,rawText);s.pages.set(number,page);
   for(const [n] of s.pages)if(n<s.window.first||n>s.window.last)s.pages.delete(n);
   await this.cache.retain([...s.pages.values()].flatMap(p=>p.identities.map(cacheKey)));
@@ -30,10 +30,12 @@ class SpeechSession{
  }
  page(s,number,text,url,rawText=text){return {number,text,url,rawText,identities:splitAudioText(text,s.config.engine==='breeze'?120:600).map(part=>({book:s.book,text:part,engine:s.config.engine,model:s.config.model,voice:s.config.voice}))};}
  ensure(s,identity,number){const key=cacheKey(identity);if(s.failures.has(key))return Promise.reject(s.failures.get(key));const job=this.cache.ensure(identity,signal=>{
-  if(this.session!==s||s.controller.signal.aborted||number<s.window.first||number>s.window.last)throw cancelled();if(s.generationError)throw s.generationError;s.generated++;this.notify();
+  if(this.session!==s||s.controller.signal.aborted||number<s.window.first||number>s.window.last)throw cancelled();if(s.generationError)throw s.generationError;if(s.generatedKeys.has(key))s.duplicateGenerations=(s.duplicateGenerations||0)+1;s.generatedKeys.add(key);s.generated++;this.notify();
   return this.synthesize({...identity,...(s.config.engine==='302'?{apiKey:this.settings.getKey()}:{}),signal:AbortSignal.any([signal,s.controller.signal])});
  });job.then(()=>{if(this.session===s)this.notify();},error=>{if(error.name!=='AbortError'&&this.session===s){s.failures.set(key,error);s.generationError=error;this.notify();}});return job;}
  checked({url,token}){const s=this.session;if(!s||s.url!==url||s.token!==token)throw new Error('朗读作业已变化。');return s;}
+ authorizeNavigation(request){const s=this.checked(request);if(request.auto!==true)throw new Error('自动翻页授权无效。');s.navigation={auto:true,prebuffer:request.prebuffer!==false,expiresAt:Date.now()+30000};}
+ continuationFor(url){const s=this.session;return s?.navigation&&s.navigation.expiresAt>Date.now()&&isBookURL(url)&&bookIdentity(url)===s.book?{auto:true,prebuffer:s.navigation.prebuffer}:null;}
  async waitBuffer(request){const s=this.checked(request);if(!s.waiting)return;let abort,release;try{await Promise.race([this.waitForPrefetch(),new Promise((resolve,reject)=>{release=()=>resolve();abort=()=>reject(cancelled());s.releaseBuffer=release;s.controller.signal.addEventListener('abort',abort,{once:true});if(s.controller.signal.aborted)abort();})]);if(this.session!==s)throw cancelled();const current=s.pages.get(s.current);for(const i of current.identities)if(s.failures.has(cacheKey(i)))throw s.failures.get(cacheKey(i));}finally{s.controller.signal.removeEventListener('abort',abort);if(s.releaseBuffer===release)s.releaseBuffer=null;if(this.session===s){s.waiting=false;this.notify();}}}
  playNow(request){const s=this.checked(request);s.waiting=false;s.releaseBuffer?.();this.notify();}
  async speak({url,token,index,rate=1}){
@@ -41,7 +43,7 @@ class SpeechSession{
   if(!s||s.url!==url||s.token!==token||!Number.isSafeInteger(index)||index<0||index>=page.identities.length||!Number.isFinite(rate)||rate<.5||rate>2)throw new Error('朗读作业已变化，请重新检查本页。');
   const identity=page.identities[index],hit=this.cache.entries.has(cacheKey(identity)),started=Date.now();await this.ensure(s,identity,s.current);
   if(this.session!==s||s.token!==token)throw cancelled();const data=await this.cache.read(identity);if(this.session!==s||s.token!==token)throw cancelled();
-  if(index===0){s.lastPlayback={page:s.current,hit,waitMs:Date.now()-started,turnGapMs:s.lastEndedAt?Date.now()-s.lastEndedAt:null};this.notify();}
+  if(index===0){s.lastPlayback={page:s.current,hit,waitMs:Date.now()-started,turnGapMs:s.lastEndedAt?Date.now()-s.lastEndedAt:null};s.recentPlaybacks.push(s.lastPlayback);s.recentPlaybacks=s.recentPlaybacks.slice(-20);this.notify();}
   await this.player.play(data,{rate});if(this.session!==s||s.token!==token)throw cancelled();s.lastEndedAt=Date.now();
  }
  pause(){this.player.pause();}

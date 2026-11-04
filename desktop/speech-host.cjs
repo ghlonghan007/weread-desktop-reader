@@ -67,7 +67,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const synthesize=request=>request.engine==='breeze'?breeze.synthesize(request):synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
  const diagnostic=metrics=>{try{fs.writeFileSync(path.join(app.getPath('userData'),'cache-diagnostics.json'),JSON.stringify(metrics),{mode:0o600});}catch{}};
  const formattedReadAhead=async function*(request){for await(const next of readAhead(request)){const result=await formatter.format({text:next.text,chapter:next.chapter||'',url:next.url,signal:request.signal});yield {...next,rawText:next.text,text:result.text};}};
- const service=new SpeechSession({cache,settings,player,readAhead:formattedReadAhead,status,synthesize,diagnostic,onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('reader:cache-state',progress);}});
+ const service=new SpeechSession({cache,settings,player,readAhead:formattedReadAhead,status,synthesize,diagnostic,onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('reader:cache-state',progress);try{const safe=Object.fromEntries(['current','last','knownPages','readyPages','waiting','blocked','generatedSegments','duplicateGenerations','windowHistory','recentPlaybacks','lastPlayback'].filter(k=>Object.hasOwn(progress,k)).map(k=>[k,progress[k]]));fs.writeFileSync(path.join(app.getPath('userData'),'cache-progress.json'),JSON.stringify(safe),{mode:0o600});}catch{}}});
  const summary=()=>({rate:getRate(),breeze:breeze.info(),cacheBytes:[...cache.entries.values()].reduce((sum,item)=>sum+item.bytes,0)});
  async function sample(){
   if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,engine:config.engine,model:config.model,voice:config.voice};
@@ -112,9 +112,10 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   if(!trustedReader(event,request))return {ok:false,error:'当前页面不能使用朗读服务。'};
   try{
    switch(request.action){
-    case 'status':return {ok:true,...settings.public()};
-    case 'cached-page':return {ok:true,...service.cachedPage(request)};
-    case 'peek-next':return {ok:true,...service.peekNext(request)};
+    case 'status':return {ok:true,...settings.public(),rate:getRate(),continuation:service.continuationFor(request.url)};
+    case 'prepare-turn':service.authorizeNavigation(request);return {ok:true};
+    case 'cached-page':return {ok:true,...service.cachedPage(request),agent:layoutSettings.public().enabled};
+    case 'peek-next':return {ok:true,...service.peekNext(request),agent:layoutSettings.public().enabled};
     case 'wait-buffer':await service.waitBuffer(request);return {ok:true};
     case 'play-now':service.playNow(request);return {ok:true};
     case 'begin':return {ok:true,...await service.begin(request)};
@@ -135,7 +136,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   }catch(error){return {ok:false,error:error.name==='AbortError'?'朗读已停止。':error.message};}
  });
  const audioComplete=(event,result)=>{if(trustedShell(event))player.complete(result);};ipcMain.on('reader:audio-complete',audioComplete);
- const stopOnNavigation=(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace){cancelLayout();service.cancel();}};view.webContents.on('did-start-navigation',stopOnNavigation);
+ const stopOnNavigation=(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace){cancelLayout();if(!service.continuationFor(_url))service.cancel();}};view.webContents.on('did-start-navigation',stopOnNavigation);
  function clean(){breeze.dispose();cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech','reader:layout'])ipcMain.removeHandler(channel);}
