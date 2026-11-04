@@ -4,7 +4,7 @@ const {pathToFileURL}=require('node:url');const {randomUUID,createHash}=require(
 const {SpeechSettings,synthesize302}=require('./cloud-speech.cjs');const {AudioCache}=require('./audio-cache.cjs');
 const {AudioPlayer}=require('./audio-player.cjs');const {SpeechSession}=require('./speech-session.cjs');const {createReadAhead}=require('./read-ahead.cjs');
 const {allowedURL,isBookURL,bookIdentity}=require('./policy.cjs');const {ReaderLeasePool}=require('./reader-lease.cjs');const {cropRect,recognizePNG}=require('./ocr-service.cjs');const {reflow}=require('../extension/ocr-layout.js');
-const {AgentSettings,LayoutAgent}=require('./layout-agent.cjs');const {BreezeSpeech}=require('./breeze-speech.cjs');
+const {AgentSettings,LayoutAgent,input:layoutInput,localFormat}=require('./layout-agent.cjs');const {BreezeSpeech}=require('./breeze-speech.cjs');
 const SAMPLE='你好，这是微信读书朗读器的语音测试。后续页面会提前准备，音频在本机按段播放。';
 function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{}}){
  const shellURL=pathToFileURL(path.join(__dirname,'shell.html')).href,settingsURL=pathToFileURL(path.join(__dirname,'settings.html')).href;
@@ -70,7 +70,8 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  // Chromium follows the user's system proxy/PAC settings; Node fetch does not.
  const synthesize=request=>request.engine==='breeze'?breeze.synthesize(request):synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
  const diagnostic=metrics=>{try{fs.writeFileSync(path.join(app.getPath('userData'),'cache-diagnostics.json'),JSON.stringify(metrics),{mode:0o600});}catch{}};
- const formattedReadAhead=async function*(request){for await(const next of readAhead(request)){const result=await formatter.format({text:next.text,chapter:next.chapter||'',url:next.url,signal:request.signal});yield {...next,rawText:next.text,text:result.text};}};
+ async function formatForReading(request){try{return await formatter.format(request);}catch(error){cancelled(request.signal);if(error.name==='AbortError')throw error;const text=localFormat(layoutInput(request.text,{chapter:request.chapter||''}));status('正文 Agent 未完成，本页已使用本地无损排版。');return {text,agent:false,fallback:true};}}
+ const formattedReadAhead=async function*(request){for await(const next of readAhead(request)){const result=await formatForReading({text:next.text,chapter:next.chapter||'',url:next.url,signal:request.signal});yield {...next,rawText:next.text,text:result.text,agent:result.agent===true,fallback:result.fallback===true};}};
  const service=new SpeechSession({cache,settings,player,readAhead:formattedReadAhead,status,synthesize,diagnostic,onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('reader:cache-state',progress);try{const safe=Object.fromEntries(['current','last','knownPages','readyPages','waiting','blocked','generatedSegments','duplicateGenerations','windowHistory','recentPlaybacks','lastPlayback'].filter(k=>Object.hasOwn(progress,k)).map(k=>[k,progress[k]]));fs.writeFileSync(path.join(app.getPath('userData'),'cache-progress.json'),JSON.stringify(safe),{mode:0o600});}catch{}}});
  const summary=()=>({rate:getRate(),breeze:breeze.info(),cacheBytes:[...cache.entries.values()].reduce((sum,item)=>sum+item.bytes,0)});
  async function sample(){
@@ -108,7 +109,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    if(request.action==='cancel'){cancelLayout();return {ok:true};}
    if(request.action!=='format'||!Number.isSafeInteger(request.token)||request.token<0)throw new Error('正文整理请求无效。');
    frontLayout?.abort();const controller=new AbortController();frontLayout=controller;
-   try{const result=await formatter.format({text:request.text,chapter:typeof request.chapter==='string'?request.chapter.slice(0,200):'',url:request.url,signal:controller.signal});if(controller.signal.aborted||frontLayout!==controller||!trustedReader(event,request))throw new DOMException('已取消','AbortError');return {ok:true,...result};}
+   try{const result=await formatForReading({text:request.text,chapter:typeof request.chapter==='string'?request.chapter.slice(0,200):'',url:request.url,signal:controller.signal});if(controller.signal.aborted||frontLayout!==controller||!trustedReader(event,request))throw new DOMException('已取消','AbortError');return {ok:true,...result};}
    finally{if(frontLayout===controller)frontLayout=null;}
   }catch(error){return {ok:false,error:error.name==='AbortError'?'正文整理已停止。':error.message};}
  });
@@ -118,8 +119,8 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    switch(request.action){
     case 'status':return {ok:true,...settings.public(),rate:getRate(),continuation:service.continuationFor(request.url)};
     case 'prepare-turn':service.authorizeNavigation(request);return {ok:true};
-    case 'cached-page':return {ok:true,...service.cachedPage(request),agent:layoutSettings.public().enabled};
-    case 'peek-next':return {ok:true,...service.peekNext(request),agent:layoutSettings.public().enabled};
+    case 'cached-page':return {ok:true,...service.cachedPage(request)};
+    case 'peek-next':return {ok:true,...service.peekNext(request)};
     case 'wait-buffer':await service.waitBuffer(request);return {ok:true};
     case 'play-now':service.playNow(request);return {ok:true};
     case 'begin':return {ok:true,...await service.begin(request)};

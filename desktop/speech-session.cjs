@@ -8,9 +8,9 @@ class SpeechSession{
  cancel({forget=false}={}){const s=this.session;if(s){this.prepared=forget?null:{book:s.book,signature:s.signature,pages:[...s.pages.values()].slice(-10)};s.controller.abort();}if(forget)this.prepared=null;this.session=null;this.cache.cancelPending();this.player.stop();this.notify();}
  progress(){const s=this.session;if(!s)return {current:0,last:0,knownPages:0,readyPages:[],waiting:false,blocked:false};const pages=[...s.pages.values()].filter(p=>p.number>=s.current&&p.number<=s.window.last);return {current:s.current,last:s.window.last,knownPages:pages.length,readyPages:pages.filter(p=>p.identities.every(i=>this.cache.entries.has(cacheKey(i)))).map(p=>p.number),waiting:s.waiting===true,blocked:s.blocked,error:s.error||'',generatedSegments:s.generated,duplicateGenerations:s.duplicateGenerations||0,windowHistory:s.windowHistory||[],recentPlaybacks:s.recentPlaybacks||[],lastPlayback:s.lastPlayback||null};}
  notify(){this.onProgress(this.progress());}
- cachedPage({url,text}){if(!isBookURL(url)||typeof text!=='string'||!text.trim()||text.length>50000)return {matched:false};const config=this.config(),signature=this.signature(config),book=bookIdentity(url),sources=[this.session,this.prepared].filter(x=>x&&x.book===book&&x.signature===signature);for(const source of sources){const pages=source.pages instanceof Map?[...source.pages.values()]:source.pages;const found=pages.find(p=>samePageText(p.rawText||p.text,text));if(found)return {matched:true,text:found.text,rawText:found.rawText||found.text};}return {matched:false};}
- peekNext({url,text}){const s=this.session;if(!s||!isBookURL(url)||bookIdentity(url)!==s.book||typeof text!=='string'||text.length>50000)return {matched:false};const found=s.pages.get(s.current+1);return found&&samePageText(found.rawText||found.text,text)?{known:true,matched:true,text:found.text}: {known:Boolean(found),matched:false};}
- async begin({url,text,rawText=text,token,continuous=false,prebuffer=false}){
+ cachedPage({url,text}){if(!isBookURL(url)||typeof text!=='string'||!text.trim()||text.length>50000)return {matched:false};const config=this.config(),signature=this.signature(config),book=bookIdentity(url),sources=[this.session,this.prepared].filter(x=>x&&x.book===book&&x.signature===signature);for(const source of sources){const pages=source.pages instanceof Map?[...source.pages.values()]:source.pages;const found=pages.find(p=>samePageText(p.rawText||p.text,text));if(found)return {matched:true,text:found.text,rawText:found.rawText||found.text,agent:found.agent===true,fallback:found.fallback===true};}return {matched:false};}
+ peekNext({url,text}){const s=this.session;if(!s||!isBookURL(url)||bookIdentity(url)!==s.book||typeof text!=='string'||text.length>50000)return {matched:false};const found=s.pages.get(s.current+1);return found&&samePageText(found.rawText||found.text,text)?{known:true,matched:true,text:found.text,agent:found.agent===true,fallback:found.fallback===true}: {known:Boolean(found),matched:false};}
+ async begin({url,text,rawText=text,token,continuous=false,prebuffer=false,agent=false,fallback=false}){
   const config=this.config();
   if(typeof rawText!=='string'||!rawText.trim()||rawText.length>50000)throw new Error('原始书页文字无效。');
   if(!isBookURL(url)||typeof text!=='string'||!text.trim()||text.length>50000||!Number.isSafeInteger(token)||token<0)throw new Error('当前书页或朗读请求无效。');
@@ -21,7 +21,7 @@ class SpeechSession{
    const saved=this.prepared;if(saved?.book===book&&saved.signature===signature){const found=saved.pages.find(p=>samePageText(p.rawText||p.text,rawText));if(found)for(const p of saved.pages)if(p.number>=found.number&&p.number<=found.number+5)s.pages.set(p.number-found.number+1,{...p,number:p.number-found.number+1});expected=s.pages.get(1);}
   }
   s.current=number;s.token=token;s.url=url;s.navigation=null;s.window.enter(number);s.windowHistory.push({page:number,last:s.window.last});s.windowHistory=s.windowHistory.slice(-20);this.player.resume();
-  const page=expected?{...expected,number,url,rawText}:this.page(s,number,text,url,rawText);s.pages.set(number,page);s.waiting=prebuffer===true&&!continuous&&!page.identities.every(identity=>this.cache.entries.has(cacheKey(identity)));
+  const page=expected?{...expected,number,url,rawText}:{...this.page(s,number,text,url,rawText),agent:agent===true,fallback:fallback===true};s.pages.set(number,page);s.waiting=prebuffer===true&&!continuous&&!page.identities.every(identity=>this.cache.entries.has(cacheKey(identity)));
   for(const [n] of s.pages)if(n<s.window.first||n>s.window.last)s.pages.delete(n);
   await this.cache.retain([...s.pages.values()].flatMap(p=>p.identities.map(cacheKey)));
   if(this.session!==s)throw cancelled();
@@ -57,7 +57,7 @@ class SpeechSession{
     for await(const next of this.readAhead({page,last,url:anchor.url,text:anchor.rawText||anchor.text,signal,ownerSignal:s.controller.signal})){
      if(this.session!==s||signal.aborted)throw cancelled();
      if(!Number.isSafeInteger(next.number)||next.number<=page||next.number>last||typeof next.text!=='string'||!next.text.trim()||next.text.length>50000||!isBookURL(next.url)||bookIdentity(next.url)!==s.book||(next.rawText!==undefined&&(typeof next.rawText!=='string'||!next.rawText.trim()||next.rawText.length>50000)))throw new Error('后台书页不匹配。');
-     if(next.number<s.window.first)continue;const future=this.page(s,next.number,next.text,next.url,next.rawText||next.text);s.pages.set(next.number,future);s.scanFurthest=next.number;this.notify();
+     if(next.number<s.window.first)continue;const future={...this.page(s,next.number,next.text,next.url,next.rawText||next.text),agent:next.agent===true,fallback:next.fallback===true};s.pages.set(next.number,future);s.scanFurthest=next.number;this.notify();
      for(const identity of future.identities)jobs.push(this.ensure(s,identity,next.number).catch(error=>{if(error.name!=='AbortError'&&this.session===s){s.blocked=true;s.error='后续音频生成已停止：'+error.message;this.status(s.error);this.notify();}}));
     }
     await Promise.all(jobs);
