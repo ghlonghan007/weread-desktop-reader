@@ -86,7 +86,7 @@ async function createWindow(){
  win.contentView.addChildView(view);
  function resize(){const [width,height]=win.getContentSize();view.setBounds(readerBounds({width,height},mode));view.setVisible(mode!=='home');}
  layout=resize;
- resize();win.on('resize',resize);
+ resize();win.on('resize',()=>{speechHost?.stop();uiHost?.clear();resize();broadcast();});
  for(const event of ['will-navigate','will-redirect'])view.webContents.on(event,(e,url)=>{if(!allowedURL(url)){e.preventDefault();status('已停止离开微信读书的导航。');}});
  view.webContents.setWindowOpenHandler(({url})=>{if(allowedURL(url))void load(url);else status('该链接不在当前支持的官方站点范围内。');return {action:'deny'};});
  view.webContents.on('will-attach-webview',event=>event.preventDefault());

@@ -26,11 +26,11 @@ class SpeechSession{
   await this.cache.retain([...s.pages.values()].flatMap(p=>p.identities.map(cacheKey)));
   if(this.session!==s)throw cancelled();
   for(const prepared of [...s.pages.values()].filter(p=>p.number>=number).sort((a,b)=>a.number-b.number))for(const identity of prepared.identities)this.ensure(s,identity,prepared.number).catch(()=>{});
-  this.notify();this.refill(s);return {count:page.identities.length,page:number,last:s.window.last,text:page.text,buffering:s.waiting};
+  if(s.running&&s.current>s.scanFurthest){s.scanRestart=true;s.scanController?.abort();}if(continuous&&s.blocked&&s.scanRetryPage!==s.current){s.scanRetryPage=s.current;s.blocked=false;s.error='';}this.notify();this.refill(s);return {count:page.identities.length,page:number,last:s.window.last,text:page.text,buffering:s.waiting};
  }
  page(s,number,text,url,rawText=text){return {number,text,url,rawText,identities:splitAudioText(text,s.config.engine==='breeze'?120:600).map(part=>({book:s.book,text:part,engine:s.config.engine,model:s.config.model,voice:s.config.voice}))};}
  ensure(s,identity,number){const key=cacheKey(identity);if(s.failures.has(key))return Promise.reject(s.failures.get(key));const job=this.cache.ensure(identity,signal=>{
-  if(this.session!==s||s.controller.signal.aborted||number<s.window.first||number>s.window.last)throw cancelled();if(s.generationError)throw s.generationError;if(s.generatedKeys.has(key))s.duplicateGenerations=(s.duplicateGenerations||0)+1;s.generatedKeys.add(key);s.generated++;this.notify();
+  if(this.session!==s||s.controller.signal.aborted||number<s.window.first||number>s.window.last)throw cancelled();if(s.generationError)throw s.generationError;if(s.generatedKeys.has(key))s.duplicateGenerations=(s.duplicateGenerations||0)+1;s.generatedKeys.add(key);if(s.generatedKeys.size>4096)s.generatedKeys.delete(s.generatedKeys.values().next().value);s.generated++;this.notify();
   return this.synthesize({...identity,...(s.config.engine==='302'?{apiKey:this.settings.getKey()}:{}),signal:AbortSignal.any([signal,s.controller.signal])});
  });job.then(()=>{if(this.session===s)this.notify();},error=>{if(error.name!=='AbortError'&&this.session===s){s.failures.set(key,error);s.generationError=error;this.notify();}});return job;}
  checked({url,token}){const s=this.session;if(!s||s.url!==url||s.token!==token)throw new Error('朗读作业已变化。');return s;}
@@ -50,19 +50,19 @@ class SpeechSession{
  resume(){this.player.resume();}
  refill(s){
   if(!this.readAhead||s.running||s.blocked||this.session!==s||!s.window.missing([...s.pages.keys()]).length)return;
-  let page=s.current;while(s.pages.has(page+1)&&page<s.window.last)page++;const last=s.window.last,anchor=s.pages.get(page);s.running=true;
+  let page=s.current;while(s.pages.has(page+1)&&page<s.window.last)page++;const last=s.window.last,anchor=s.pages.get(page),controller=new AbortController(),signal=AbortSignal.any([s.controller.signal,controller.signal]);s.running=true;s.scanController=controller;s.scanFurthest=page;s.scanRestart=false;
   const background=(async()=>{
    const jobs=[];
    try{
-    for await(const next of this.readAhead({page,last,url:anchor.url,text:anchor.rawText||anchor.text,signal:s.controller.signal})){
-     if(this.session!==s||s.controller.signal.aborted)throw cancelled();
+    for await(const next of this.readAhead({page,last,url:anchor.url,text:anchor.rawText||anchor.text,signal})){
+     if(this.session!==s||signal.aborted)throw cancelled();
      if(!Number.isSafeInteger(next.number)||next.number<=page||next.number>last||typeof next.text!=='string'||!next.text.trim()||next.text.length>50000||!isBookURL(next.url)||bookIdentity(next.url)!==s.book||(next.rawText!==undefined&&(typeof next.rawText!=='string'||!next.rawText.trim()||next.rawText.length>50000)))throw new Error('后台书页不匹配。');
-     if(next.number<s.window.first)continue;const future=this.page(s,next.number,next.text,next.url,next.rawText||next.text);s.pages.set(next.number,future);this.notify();
+     if(next.number<s.window.first)continue;const future=this.page(s,next.number,next.text,next.url,next.rawText||next.text);s.pages.set(next.number,future);s.scanFurthest=next.number;this.notify();
      for(const identity of future.identities)jobs.push(this.ensure(s,identity,next.number).catch(error=>{if(error.name!=='AbortError'&&this.session===s){s.blocked=true;s.error='后续音频生成已停止：'+error.message;this.status(s.error);this.notify();}}));
     }
     await Promise.all(jobs);
-   }catch(error){if(error.name!=='AbortError'&&this.session===s){s.blocked=true;s.error='后续页预取已停止：'+error.message;if(error.diagnostics)this.diagnostic(error.diagnostics);this.status(s.error);this.notify();}}
-   finally{s.running=false;if(this.session===s){this.notify();if(!s.blocked&&s.window.last>last)this.refill(s);}}
+   }catch(error){if(error.name!=='AbortError'&&!signal.aborted&&this.session===s){s.blocked=true;s.error='后续页预取已停止：'+error.message;if(error.diagnostics)this.diagnostic(error.diagnostics);this.status(s.error);this.notify();}}
+   finally{if(this.session===s&&s.scanController===controller){s.running=false;s.scanController=null;this.notify();if(!s.blocked&&(s.scanRestart||s.window.last>last))this.refill(s);}}
   })();this.background=background;
  }
  async waitForPrefetch(){let pending;do{pending=this.background;await pending;await this.cache.tail;}while(pending!==this.background);}

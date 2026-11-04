@@ -210,8 +210,9 @@
   if(['speaking','paused','buffering'].includes(engine.state)&&!matches(page,read()))invalidate('正文或访问状态发生变化，请重新检查。');
  });
  observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['src','style','class']});
- window.addEventListener('resize',()=>{if(page||['extracting','formatting'].includes(engine.state))invalidate('窗口大小已变化，请重新检查本页。');});
- document.addEventListener('scroll',e=>{if((page?.source==='ocr'||['extracting','formatting'].includes(engine.state))&&!e.composedPath().includes(host))invalidate('页面滚动后请重新检查正文。');},true);
+ window.addEventListener('resize',()=>{if(navigationPending||recoveryPending||engine.state==='turning')return;if(page||['extracting','formatting'].includes(engine.state))invalidate('窗口大小已变化，请重新检查本页。');});
+ document.addEventListener('scroll',e=>{if(navigationPending||recoveryPending||engine.state==='turning')return;if((page?.source==='ocr'||['extracting','formatting'].includes(engine.state))&&!e.composedPath().includes(host))invalidate('页面滚动后请重新检查正文。');},true);
+ for(const event of ['wheel','pointerdown','touchstart'])document.addEventListener(event,e=>{if(e.isTrusted&&!e.composedPath().includes(host)&&(page||['buffering','turning','extracting','formatting'].includes(engine.state)))invalidate('页面操作已停止朗读，请重新检查。');},true);
  window.addEventListener('pagehide',()=>{cancel(undefined,!navigationPending);observer.disconnect();});
  synth?.addEventListener('voiceschanged',loadVoices);loadVoices();loadSpeech();
 })();
