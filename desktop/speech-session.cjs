@@ -54,7 +54,7 @@ class SpeechSession{
   const background=(async()=>{
    const jobs=[];
    try{
-    for await(const next of this.readAhead({page,last,url:anchor.url,text:anchor.rawText||anchor.text,signal})){
+    for await(const next of this.readAhead({page,last,url:anchor.url,text:anchor.rawText||anchor.text,signal,ownerSignal:s.controller.signal})){
      if(this.session!==s||signal.aborted)throw cancelled();
      if(!Number.isSafeInteger(next.number)||next.number<=page||next.number>last||typeof next.text!=='string'||!next.text.trim()||next.text.length>50000||!isBookURL(next.url)||bookIdentity(next.url)!==s.book||(next.rawText!==undefined&&(typeof next.rawText!=='string'||!next.rawText.trim()||next.rawText.length>50000)))throw new Error('后台书页不匹配。');
      if(next.number<s.window.first)continue;const future=this.page(s,next.number,next.text,next.url,next.rawText||next.text);s.pages.set(next.number,future);s.scanFurthest=next.number;this.notify();

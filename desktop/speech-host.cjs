@@ -3,7 +3,7 @@ const {BrowserWindow,ipcMain,safeStorage,net}=require('electron');const path=req
 const {pathToFileURL}=require('node:url');const {randomUUID,createHash}=require('node:crypto');
 const {SpeechSettings,synthesize302}=require('./cloud-speech.cjs');const {AudioCache}=require('./audio-cache.cjs');
 const {AudioPlayer}=require('./audio-player.cjs');const {SpeechSession}=require('./speech-session.cjs');const {createReadAhead}=require('./read-ahead.cjs');
-const {allowedURL,isBookURL}=require('./policy.cjs');const {cropRect,recognizePNG}=require('./ocr-service.cjs');const {reflow}=require('../extension/ocr-layout.js');
+const {allowedURL,isBookURL,bookIdentity}=require('./policy.cjs');const {ReaderLeasePool}=require('./reader-lease.cjs');const {cropRect,recognizePNG}=require('./ocr-service.cjs');const {reflow}=require('../extension/ocr-layout.js');
 const {AgentSettings,LayoutAgent}=require('./layout-agent.cjs');const {BreezeSpeech}=require('./breeze-speech.cjs');
 const SAMPLE='你好，这是微信读书朗读器的语音测试。后续页面会提前准备，音频在本机按段播放。';
 function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{}}){
@@ -13,7 +13,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const cacheDir=path.join(app.getPath('temp'),'WereadReaderPreview-audio-'+randomUUID()),cache=new AudioCache({dir:cacheDir});
  const layoutSettings=new AgentSettings({file:path.join(app.getPath('userData'),'text-agent-settings.json'),secure:safeStorage}),formatter=new LayoutAgent({settings:layoutSettings,fetchImpl:(...args)=>net.fetch(...args)});
  let frontLayout=null;function cancelLayout(){frontLayout?.abort();frontLayout=null;}
- let settingsWindow=null,disposed=false,preflight=null;const backgroundWindows=new Set();
+ let settingsWindow=null,disposed=false,preflight=null;const backgroundWindows=new Set(),readerPool=new ReaderLeasePool();
  const player=new AudioPlayer(command=>{if(!win.isDestroyed())win.webContents.send('reader:audio',command);});
  const trustedShell=event=>!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;
  const trustedSettings=event=>settingsWindow&&!settingsWindow.isDestroyed()&&event.sender===settingsWindow.webContents&&event.senderFrame===settingsWindow.webContents.mainFrame&&event.senderFrame.url===settingsURL;
@@ -23,28 +23,32 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  async function ask(worker,action,signal){
   cancelled(signal);if(worker.isDestroyed())throw new Error('后台阅读视图已关闭。');
   const nonce=randomUUID();return new Promise((resolve,reject)=>{
-   const timer=setTimeout(()=>finish(new Error('后台页面未就绪。')),6000);
-   function finish(error,result){clearTimeout(timer);ipcMain.removeListener('reader:prefetch-response',reply);signal?.removeEventListener('abort',cancel);worker.removeListener('closed',closed);error?reject(error):resolve(result);}
+   let done=false;const timer=setTimeout(()=>finish(new Error('后台页面未就绪。')),6000);
+   function finish(error,result){if(done)return;done=true;clearTimeout(timer);worker.webContents.removeListener('did-start-navigation',navigated);ipcMain.removeListener('reader:prefetch-response',reply);signal?.removeEventListener('abort',cancel);worker.removeListener('closed',closed);error?reject(error):resolve(result);}
+   function navigated(_event,next,isInPlace,isMainFrame){if(action==='next'&&isMainFrame&&!isInPlace&&isBookURL(next)&&isBookURL(worker.webContents.getURL())&&bookIdentity(next)===bookIdentity(worker.webContents.getURL()))finish(null,{status:'loading',url:next,text:'',advanced:true});}
    function cancel(){finish(new DOMException('已取消','AbortError'));}
    function closed(){finish(new Error('后台阅读视图已关闭。'));}
    function reply(event,payload){if(event.sender!==worker.webContents||event.senderFrame!==worker.webContents.mainFrame||payload?.nonce!==nonce)return;const result=payload.response;
     if(!result||typeof result.url!=='string'||(action!=='next'&&result.url!==worker.webContents.getURL())||!isBookURL(result.url)||typeof result.text!=='string'||result.text.length>50000){finish(new Error('后台页面响应无效。'));return;}finish(null,result);
    }
-   ipcMain.on('reader:prefetch-response',reply);signal?.addEventListener('abort',cancel,{once:true});worker.once('closed',closed);worker.webContents.send('reader:prefetch-request',{nonce,action});
+   ipcMain.on('reader:prefetch-response',reply);worker.webContents.on('did-start-navigation',navigated);signal?.addEventListener('abort',cancel,{once:true});worker.once('closed',closed);worker.webContents.send('reader:prefetch-request',{nonce,action});
   });
  }
  const readAhead=createReadAhead({
-  async open(url,signal){
-   cancelled(signal);const bounds=view.getBounds();
+  async open(url,signal,ownerSignal){
+   cancelled(signal);const bounds=view.getBounds(),zoom=view.webContents.getZoomFactor(),key=JSON.stringify([bookIdentity(url),bounds.width,bounds.height,zoom]);
+   return readerPool.acquire({key,signal,ownerSignal,create:async()=>{
    const worker=new BrowserWindow({show:false,width:bounds.width,height:bounds.height,useContentSize:true,webPreferences:{session:readerSession,preload:path.join(__dirname,'prefetch-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,offscreen:true}});
-   backgroundWindows.add(worker);const zoom=view.webContents.getZoomFactor();worker.webContents.setZoomMode('isolated');worker.webContents.setZoomFactor(zoom);worker.webContents.on('did-finish-load',()=>{if(!worker.isDestroyed())worker.webContents.setZoomFactor(zoom);});
+   backgroundWindows.add(worker);worker.webContents.setZoomMode('isolated');worker.webContents.setZoomFactor(zoom);worker.webContents.on('did-finish-load',()=>{if(!worker.isDestroyed())worker.webContents.setZoomFactor(zoom);});
    worker.webContents.setWindowOpenHandler(()=>({action:'deny'}));worker.webContents.on('will-attach-webview',event=>event.preventDefault());
    for(const name of ['will-navigate','will-redirect'])worker.webContents.on(name,(event,next)=>{if(!allowedURL(next))event.preventDefault();});
    const stop=()=>{if(!worker.isDestroyed())worker.destroy();};signal?.addEventListener('abort',stop,{once:true});worker.once('closed',()=>{backgroundWindows.delete(worker);signal?.removeEventListener('abort',stop);});
-   try{await Promise.race([worker.loadURL(url),new Promise((_,reject)=>{const timer=setTimeout(()=>{stop();reject(new Error('后台页面加载超时。'));},25000);timer.unref();worker.once('closed',()=>clearTimeout(timer));worker.webContents.once('did-finish-load',()=>clearTimeout(timer));})]);cancelled(signal);return worker;}
+   try{await Promise.race([worker.loadURL(url),new Promise((_,reject)=>{const timer=setTimeout(()=>{stop();reject(new Error('后台页面加载超时。'));},25000);timer.unref();worker.once('closed',()=>clearTimeout(timer));worker.webContents.once('did-finish-load',()=>clearTimeout(timer));})]);cancelled(signal);signal?.removeEventListener('abort',stop);return worker;}
    catch{stop();cancelled(signal);throw new Error('后台书页加载失败，暂只缓存当前页。');}
+   }});
   },
   async inspect(worker,signal){
+   if(worker.webContents.isLoadingMainFrame?.())return {status:'loading',url:worker.webContents.getURL(),text:'',nextFound:false};
    const result=await ask(worker,'inspect',signal);cancelled(signal);
    if(result.status==='blocked')return result;
    if(['unsupported','loading'].includes(result.status)&&result.rect&&process.platform==='darwin'){
@@ -61,7 +65,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    return result;
   },
   advance:(worker,signal)=>ask(worker,'next',signal),
-  close:worker=>{if(!worker.isDestroyed())worker.destroy();}
+  close:worker=>readerPool.release(worker)
  });
  // Chromium follows the user's system proxy/PAC settings; Node fetch does not.
  const synthesize=request=>request.engine==='breeze'?breeze.synthesize(request):synthesize302({...request,fetchImpl:(...args)=>net.fetch(...args)});
@@ -137,7 +141,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  });
  const audioComplete=(event,result)=>{if(trustedShell(event))player.complete(result);};ipcMain.on('reader:audio-complete',audioComplete);
  const stopOnNavigation=(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace){cancelLayout();if(!service.continuationFor(_url))service.cancel();}};view.webContents.on('did-start-navigation',stopOnNavigation);
- function clean(){breeze.dispose();cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
+ function clean(){readerPool.dispose();breeze.dispose();cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech','reader:layout'])ipcMain.removeHandler(channel);}
  return {openSettings,dispose,stop(){cancelLayout();formatter.cancelPending();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel({forget:true});}};

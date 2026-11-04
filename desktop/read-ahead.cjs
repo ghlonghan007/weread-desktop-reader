@@ -5,11 +5,11 @@ const normalized=text=>text.replace(/\s+/gu,'');
 function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise((resolve,reject)=>{
  const timer=setTimeout(done,300);function done(){signal?.removeEventListener('abort',cancel);resolve();}function cancel(){clearTimeout(timer);signal?.removeEventListener('abort',cancel);reject(new DOMException('已取消','AbortError'));}signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
 })}){
- return async function*({page,last,url,text,signal}){
+ return async function*({page,last,url,text,signal,ownerSignal}){
   if(!isBookURL(url)||!Number.isSafeInteger(page)||!Number.isSafeInteger(last)||last<=page||last-page>6)throw new Error('后台缓存窗口无效。');
   let worker;const book=bookIdentity(url);
   try{
-   abort(signal);worker=await open(url,signal);
+   abort(signal);worker=await open(url,signal,ownerSignal);
    async function stable(old){
     let previous='',same=0;
     for(let attempt=0;attempt<40;attempt++){
