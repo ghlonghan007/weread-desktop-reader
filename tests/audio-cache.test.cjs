@@ -3,6 +3,7 @@ const {test}=require('node:test');const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');const os=require('node:os');const path=require('node:path');
 const {RollingWindow,AudioCache,cacheKey,splitAudioText}=require('../desktop/audio-cache.cjs');
 const identity={book:'book1',text:'当前内容。',model:'doubao',voice:'voice1'};
+test('缓存只保存实际音频时长数字，不额外常驻PCM或重复生成',async t=>{const dir=await fs.mkdtemp(path.join(os.tmpdir(),'weread-duration-')),cache=new AudioCache({dir});t.after(()=>fs.rm(dir,{recursive:true,force:true}));let calls=0;await cache.ensure(identity,async()=>{calls++;return require('./helpers/audio.cjs').wave(2.5);});assert.equal(cache.entries.get(cacheKey(identity)).duration,2.5);await cache.ensure(identity,async()=>{throw new Error('must reuse');});assert.equal(calls,1);assert.equal(cache.entries.get(cacheKey(identity)).audio,undefined);});
 test('首次缓存2–6页，第4页补到10页，重叠页不重复准备',()=>{
  const window=new RollingWindow();assert.deepEqual(window.enter(1),{first:1,last:6});
  assert.deepEqual(window.enter(2),{first:1,last:6});assert.deepEqual(window.enter(3),{first:2,last:6});
