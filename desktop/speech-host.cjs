@@ -14,7 +14,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const layoutSettings=new AgentSettings({file:path.join(app.getPath('userData'),'text-agent-settings.json'),secure:safeStorage}),formatter=new LayoutAgent({settings:layoutSettings,fetchImpl:(...args)=>net.fetch(...args)});
  let frontLayout=null;function cancelLayout(){frontLayout?.abort();frontLayout=null;}
  let settingsWindow=null,disposed=false,preflight=null;const backgroundWindows=new Set(),readerPool=new ReaderLeasePool();
- const player=new AudioPlayer(command=>{if(!win.isDestroyed())win.webContents.send('reader:audio',command);});
+ const player=new AudioPlayer(command=>{if(!win.isDestroyed())win.webContents.send('reader:audio',command);},progress=>service.audioProgress(progress));
  const trustedShell=event=>!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;
  const trustedSettings=event=>settingsWindow&&!settingsWindow.isDestroyed()&&event.sender===settingsWindow.webContents&&event.senderFrame===settingsWindow.webContents.mainFrame&&event.senderFrame.url===settingsURL;
  const trustedReader=(event,request)=>!view.webContents.isDestroyed()&&event.sender===view.webContents&&event.senderFrame===view.webContents.mainFrame&&isBookURL(event.senderFrame.url)&&request?.url===event.senderFrame.url;
@@ -72,7 +72,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const diagnostic=metrics=>{try{fs.writeFileSync(path.join(app.getPath('userData'),'cache-diagnostics.json'),JSON.stringify(metrics),{mode:0o600});}catch{}};
  async function formatForReading(request){try{return await formatter.format(request);}catch(error){cancelled(request.signal);if(error.name==='AbortError')throw error;const text=localFormat(layoutInput(request.text,{chapter:request.chapter||''}));status('正文 Agent 未完成，本页已使用本地无损排版。');return {text,agent:false,fallback:true};}}
  const formattedReadAhead=async function*(request){for await(const next of readAhead(request)){const result=await formatForReading({text:next.text,chapter:next.chapter||'',url:next.url,signal:request.signal});yield {...next,rawText:next.text,text:result.text,agent:result.agent===true,fallback:result.fallback===true};}};
- const service=new SpeechSession({cache,settings,player,readAhead:formattedReadAhead,status,synthesize,diagnostic,onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('reader:cache-state',progress);try{const safe=Object.fromEntries(['current','last','knownPages','readyPages','waiting','blocked','generatedSegments','duplicateGenerations','windowHistory','recentPlaybacks','lastPlayback'].filter(k=>Object.hasOwn(progress,k)).map(k=>[k,progress[k]]));fs.writeFileSync(path.join(app.getPath('userData'),'cache-progress.json'),JSON.stringify(safe),{mode:0o600});}catch{}}});
+ const service=new SpeechSession({cache,settings,player,readAhead:formattedReadAhead,status,synthesize,diagnostic,onTimeline:value=>{if(!win.isDestroyed())win.webContents.send('reader:timeline',value);},onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('reader:cache-state',progress);try{const safe=Object.fromEntries(['current','last','knownPages','readyPages','waiting','blocked','generatedSegments','duplicateGenerations','windowHistory','recentPlaybacks','lastPlayback'].filter(k=>Object.hasOwn(progress,k)).map(k=>[k,progress[k]]));fs.writeFileSync(path.join(app.getPath('userData'),'cache-progress.json'),JSON.stringify(safe),{mode:0o600});}catch{}}});
  const summary=()=>({rate:getRate(),breeze:breeze.info(),cacheBytes:[...cache.entries.values()].reduce((sum,item)=>sum+item.bytes,0)});
  async function sample(){
   if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,engine:config.engine,model:config.model,voice:config.voice};
@@ -86,6 +86,10 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   settingsWindow.on('closed',()=>settingsWindow=null);const owned=settingsWindow;void owned.loadFile(path.join(__dirname,'settings.html')).then(()=>{if(!owned.isDestroyed())owned.webContents.send('reader:settings-tab',tab);});
  }
  ipcMain.handle('reader:open-speech-settings',(event,section)=>{if(!trustedShell(event))return false;openSettings(section);return true;});
+ ipcMain.handle('reader:seek-audio',(event,request)=>{
+  if(!trustedShell(event))return {ok:false,error:'播放位置请求无效。'};
+  try{service.seekTarget(request);if(view.webContents.isDestroyed()||view.webContents.getURL()!==service.session.url)throw new Error('书页已变化。');view.webContents.send('reader:panel-command',{action:'seek-audio',id:request.id,seconds:request.seconds});return {ok:true};}catch(error){return {ok:false,error:error.message};}
+ });
  ipcMain.handle('reader:speech-settings',async(event,request)=>{
   if(!trustedSettings(event)||!request||typeof request.action!=='string')return {ok:false,error:'语音设置请求无效。'};
   try{
@@ -125,6 +129,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
     case 'play-now':service.playNow(request);return {ok:true};
     case 'begin':return {ok:true,...await service.begin(request)};
     case 'speak':await service.speak(request);return {ok:true};
+    case 'seek':return {ok:true,...service.seek(request)};
     case 'check-ahead':{
      if(typeof request.text!=='string'||!request.text.trim()||request.text.length>50000)throw new Error('请先确认当前页正文。');
      preflight?.abort();const controller=new AbortController();preflight=controller;
@@ -141,10 +146,11 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   }catch(error){return {ok:false,error:error.name==='AbortError'?'朗读已停止。':error.message};}
  });
  const audioComplete=(event,result)=>{if(trustedShell(event))player.complete(result);};ipcMain.on('reader:audio-complete',audioComplete);
+ const audioProgress=(event,result)=>{if(trustedShell(event))player.report(result);};ipcMain.on('reader:audio-progress',audioProgress);
  const stopOnNavigation=(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace){cancelLayout();if(!service.continuationFor(_url))service.cancel();}};view.webContents.on('did-start-navigation',stopOnNavigation);
  function clean(){readerPool.dispose();breeze.dispose();cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
- function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech','reader:layout'])ipcMain.removeHandler(channel);}
+ function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);ipcMain.removeListener('reader:audio-progress',audioProgress);for(const channel of ['reader:open-speech-settings','reader:speech-settings','reader:speech','reader:layout','reader:seek-audio'])ipcMain.removeHandler(channel);}
  return {openSettings,dispose,stop(){cancelLayout();formatter.cancelPending();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel({forget:true});}};
 }
 module.exports={installSpeechHost};

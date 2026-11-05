@@ -8,7 +8,7 @@ function readerZoom(current,action){
  if(action==='in')return ZOOM_STEPS.find(value=>value>current+.001)||ZOOM_STEPS.at(-1);
  if(typeof action!=='number'||!Number.isFinite(action)||action<.5||action>1.5)throw new Error('正文缩放比例须在 50% 到 150% 之间。');return Math.round(action*100)/100;
 }
-function readerBounds({width,height},mode){const top=126,bottom=mode==='reader'?212:28;return {x:0,y:top,width:Math.max(64,width),height:Math.max(32,height-top-bottom)};}
+function readerBounds({width,height},mode){const top=126,bottom=mode==='reader'?244:28;return {x:0,y:top,width:Math.max(64,width),height:Math.max(32,height-top-bottom)};}
 function panelCommand(command){
  if(!command||typeof command.action!=='string')throw new Error('控制请求无效。');const {action,value}=command;
  if(['inspect','start','pause','resume','stop','sample','check-ahead','snapshot','invalidate','play-now'].includes(action))return {action};
