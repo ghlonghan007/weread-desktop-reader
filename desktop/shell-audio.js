@@ -1,15 +1,17 @@
 'use strict';
 let current=null;
-function clear(){if(!current)return;const old=current;current=null;old.audio.onended=null;old.audio.onerror=null;old.audio.pause();old.audio.removeAttribute('src');old.audio.load();URL.revokeObjectURL(old.url);}
+function clear(){if(!current)return;const old=current;current=null;for(const event of ['ended','error','loadedmetadata','durationchange','timeupdate','play','pause','seeking','seeked','canplay'])old.audio['on'+event]=null;old.audio.pause();old.audio.removeAttribute('src');old.audio.load();URL.revokeObjectURL(old.url);}
 window.reader.onAudio(command=>{
  if(command.type==='stop'){clear();return;}
  if(command.type==='play'){
-  clear();const url=URL.createObjectURL(new Blob([command.audio],{type:command.mimeType==='audio/wav'?'audio/wav':'audio/mpeg'})),audio=new Audio(url),id=command.id;current={audio,id,url};
+  clear();const url=URL.createObjectURL(new Blob([command.audio],{type:command.mimeType==='audio/wav'?'audio/wav':'audio/mpeg'})),audio=new Audio(url),id=command.id,entry={audio,id,url,paused:command.paused===true,initialized:false};current=entry;
   const complete=ok=>{if(current?.id!==id)return;clear();window.reader.audioComplete({id,ok});};
-  audio.playbackRate=command.rate;audio.preservesPitch=true;audio.onended=()=>complete(true);audio.onerror=()=>complete(false);
-  if(!command.paused)void audio.play().catch(()=>complete(false));return;
+  const progress=()=>{if(current!==entry||!Number.isFinite(audio.duration)||audio.duration<=0||!Number.isFinite(audio.currentTime))return;window.reader.audioProgress?.({id,time:audio.currentTime,duration:audio.duration,paused:audio.paused});};
+  const play=()=>{if(current===entry)void audio.play().catch(()=>complete(false));};
+  const initialize=()=>{if(current!==entry||!Number.isFinite(audio.duration)||audio.duration<=0)return;if(!entry.initialized){entry.initialized=true;try{audio.currentTime=Math.min(Math.max(0,Number(command.offset)||0),Math.max(0,audio.duration-.01));}catch{complete(false);return;}progress();if(!entry.paused)play();}else progress();};
+  audio.preload='auto';audio.playbackRate=command.rate;audio.preservesPitch=true;audio.onloadedmetadata=initialize;audio.ondurationchange=initialize;audio.oncanplay=initialize;audio.ontimeupdate=progress;audio.onplay=progress;audio.onpause=progress;audio.onseeking=progress;audio.onseeked=progress;audio.onended=()=>{progress();complete(true);};audio.onerror=()=>complete(false);return;
  }
  if(!current||current.id!==command.id)return;
- if(command.type==='pause')current.audio.pause();
- if(command.type==='resume'){const entry=current;void entry.audio.play().catch(()=>{if(current===entry){clear();window.reader.audioComplete({id:entry.id,ok:false});}});}
+ if(command.type==='pause'){current.paused=true;current.audio.pause();}
+ if(command.type==='resume'){const entry=current;entry.paused=false;if(entry.initialized)void entry.audio.play().catch(()=>{if(current===entry){clear();window.reader.audioComplete({id:entry.id,ok:false});}});}
 });

@@ -20,7 +20,7 @@
  document.documentElement.append(host);
  const $=id=>ui.getElementById(id),synth=window.speechSynthesis;
  const automatic=typeof globalThis.WeReadNativeLayout==='function';
- const engine=new WeReadCore.Playback();let page=null,voices=[],active=null,turnTimer=null,cloud=false,speechReady=Promise.resolve(),speechConfig={},navigationPending=false,recoveryStarted=false,recoveryPending=false;
+ const engine=new WeReadCore.Playback();let page=null,voices=[],active=null,turnTimer=null,cloud=false,speechReady=Promise.resolve(),speechConfig={},navigationPending=false,recoveryStarted=false,recoveryPending=false,utterSerial=0;
  function publish(){if(!globalThis.WeReadPublishPanel)return;globalThis.WeReadPublishPanel({url:location.href,state:engine.state,ready:page?.status==='ready',text:page?.status==='ready'?page.text:'',status:$('status').textContent,confirmed:$('confirmed').checked===true,source:page?.source||'dom',automatic,layoutFallback:page?.fallback===true,prebuffer:$('prebuffer').checked===true,formatted:page?.formatted===true,layoutAgent:page?.layoutAgent===true,cloud,hasKey:speechConfig.hasKey===true,engine:speechConfig.engine||'system',model:speechConfig.engine==='breeze'?'Breeze-TTS-2-4bit':speechConfig.model||'',voice:speechConfig.engine==='breeze'?'narration-seed42-v1':speechConfig.voice||'',rate:Number($('rate').value),auto:$('auto').checked===true,nextFound:page?.nextFound===true,index:engine.index,count:engine.sentences.length,voiceIndex:Number($('voice').value)||0,voices:voices.map(v=>({name:v.name,local:v.localService===true}))});}
  const status=s=>{$('status').textContent=s;publish();};
  const visible=el=>{
@@ -59,7 +59,7 @@
  }
  function native(request){return globalThis.WeReadNativeSpeech({...request,url:location.href});}
  function layoutNative(request){return globalThis.WeReadNativeLayout({...request,url:location.href});}
- function cancel(message,notifyNative=true){if(notifyNative){navigationPending=false;recoveryPending=false;}engine.stop();if(automatic&&notifyNative)void layoutNative({action:'cancel'}).catch(()=>{});clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);else publish();}
+ function cancel(message,notifyNative=true){utterSerial++;if(notifyNative){navigationPending=false;recoveryPending=false;}engine.stop();if(automatic&&notifyNative)void layoutNative({action:'cancel'}).catch(()=>{});clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);else publish();}
  function loadSpeech(){
   if(!globalThis.WeReadNativeSpeech)return;
   speechReady=native({action:'status'}).then(result=>{speechConfig=result||{};if(Number.isFinite(result?.rate)&&result.rate>=.5&&result.rate<=2){$('rate').value=String(result.rate);$('speed').textContent=Number(result.rate).toFixed(1)+'×';}cloud=['302','breeze'].includes(result?.engine);$('backend').textContent=result?.engine==='breeze'?'本地 Breeze · 离线 4bit':cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;publish();if(result?.continuation?.auto&&automatic&&!recoveryStarted){recoveryStarted=true;recoveryPending=true;void (async()=>{await speechReady;$('auto').checked=true;$('prebuffer').checked=result.continuation.prebuffer!==false;for(let attempt=0;attempt<10&&recoveryPending;attempt++){if(await refresh(true)){if(recoveryPending){recoveryPending=false;startPage(true);}return;}if(!recoveryPending||read().status==='blocked')break;await new Promise(resolve=>setTimeout(resolve,500));}if(recoveryPending)cancel('跨章正文尚未就绪，已停止。');})();}}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
@@ -101,9 +101,10 @@
   if(voices[Number(previous)])$('voice').value=previous;
   publish();
  }
- function utter(text,done,token,index){
+ function utter(text,done,token,index,offset=0){
+  const serial=++utterSerial;
   if(cloud){
-   void native({action:'speak',token,index,rate:Number($('rate').value)}).then(result=>{if(token!==engine.generation)return;if(!result?.ok){cancel(result?.error||'语音朗读未完成。');return;}done();}).catch(()=>{if(token===engine.generation)cancel('语音朗读未完成，请重试。');});return;
+   void native({action:'speak',token,index,offset,rate:Number($('rate').value)}).then(result=>{if(token!==engine.generation||serial!==utterSerial)return;if(!result?.ok){cancel(result?.error||'语音朗读未完成。');return;}done();}).catch(()=>{if(token===engine.generation&&serial===utterSerial)cancel('语音朗读未完成，请重试。');});return;
   }
   const voice=voices[Number($('voice').value)];if(!synth||!voice){cancel('未发现中文声音，请检查系统语音配置。');return;}
   active=new SpeechSynthesisUtterance(text);active.lang=voice.lang;active.voice=voice;active.rate=Number($('rate').value);
@@ -120,11 +121,11 @@
    speak();
   })().catch(()=>{if(before+1===engine.generation)cancel('语音准备失败，请重试。');});
  }
- function speak(){
+ function speak(offset=0){
   const token=engine.generation,index=engine.index;
   if(!matches(page,read())){invalidate('页面已变化，请重新检查正文。');return;}
   status(`朗读 ${index+1}/${engine.sentences.length}`);
-  utter(engine.sentences[index],()=>action(engine.end(token,index)),token,index);
+  utter(engine.sentences[index],()=>action(engine.end(token,index)),token,index,offset);
  }
  function action(result){
   if(result==='next')speak();
@@ -194,6 +195,11 @@
   globalThis.WeReadApplyPanel=async command=>{
    const actions={inspect:'inspect',start:'start',pause:'pause',resume:'resume',stop:'stop',sample:'sample','check-ahead':'check-ahead'};
    if(command?.action==='play-now'){await native({action:'play-now',token:engine.generation});return;}
+   if(command?.action==='seek-audio'){
+    if(!cloud||!['speaking','paused'].includes(engine.state)||typeof command.id!=='string'||command.id.length>100||!Number.isFinite(command.seconds)||command.seconds<0)return;
+    if(!matches(page,read())){invalidate('页面已变化，请重新朗读。');return;}
+    const token=engine.generation,serial=++utterSerial;try{const result=await native({action:'seek',id:command.id,seconds:command.seconds,token});if(token!==engine.generation||serial!==utterSerial)return;if(!result?.ok||!Number.isSafeInteger(result.index)||result.index<0||result.index>=engine.sentences.length||!Number.isFinite(result.offset)||result.offset<0){cancel(result?.error||'音频位置无法跳转。');return;}engine.index=result.index;engine.pending=false;speak(result.offset);}catch{if(token===engine.generation&&serial===utterSerial)cancel('音频位置跳转失败。');}return;
+   }
    if(actions[command?.action])await $(actions[command.action]).onclick();
    else if(command?.action==='invalidate')invalidate('正文缩放已变化，点击朗读重新识别。');
    else if(command?.action==='confirm'&&command.value===true&&(!page||page.status!=='ready'||!matches(page,read())))invalidate('页面已变化，请重新检查正文。');
