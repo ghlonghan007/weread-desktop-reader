@@ -12,7 +12,8 @@
     if(result.status==='blocked'||!result.next)throw new Error();result.next.click();response={...response,url:location.href,advanced:true};
    }else{
     const box=result.root?.getBoundingClientRect();
-    response={chapter:(document.title||'').split(/\s+-\s+/u)[1]?.slice(0,200)||'',status:result.status,url:location.href,text:result.text,nextFound:result.nextFound,rect:box?{x:box.x,y:box.y,width:box.width,height:box.height}:null};
+    const nextBox=result.next?.getBoundingClientRect(),nextStyle=result.next?getComputedStyle(result.next):null;
+    response={chapter:(document.title||'').split(/\s+-\s+/u)[1]?.slice(0,200)||'',status:result.status,url:location.href,text:result.text,nextFound:result.nextFound,rect:box?{x:box.x,y:box.y,width:box.width,height:box.height}:null,navigation:{scrollY:window.scrollY,scrollHeight:document.documentElement.scrollHeight,viewportHeight:window.innerHeight,nextTop:nextBox?.top,nextHeight:nextBox?.height,rootTop:box?.top,rootHeight:box?.height,pointerBlocked:nextStyle?.pointerEvents==='none'}};
    }
   }catch{response={...response,status:'blocked'};}
   nativeIPC.send('reader:prefetch-response',{nonce:request.nonce,response});

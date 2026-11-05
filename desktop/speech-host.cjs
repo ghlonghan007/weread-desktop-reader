@@ -128,9 +128,9 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
     case 'check-ahead':{
      if(typeof request.text!=='string'||!request.text.trim()||request.text.length>50000)throw new Error('请先确认当前页正文。');
      preflight?.abort();const controller=new AbortController();preflight=controller;
-     try{let found=0;for await(const next of readAhead({page:1,last:6,url:request.url,text:request.text,signal:controller.signal}))found++;if(!found)throw new Error('未找到可读取的下一页。');return {ok:true,pages:found};}
+     try{let found=0,anchor;for await(const next of readAhead({page:1,last:6,url:request.url,text:request.text,signal:controller.signal,ownerSignal:controller.signal})){found++;anchor=next;}if(anchor?.number===6)for await(const next of readAhead({page:6,last:10,url:anchor.url,text:anchor.text,signal:controller.signal,ownerSignal:controller.signal}))found++;if(!found)throw new Error('未找到可读取的下一页。');return {ok:true,pages:found};}
      catch(error){if(error.diagnostics)diagnostic(error.diagnostics);throw error;}
-     finally{if(preflight===controller)preflight=null;}
+     finally{controller.abort();if(preflight===controller)preflight=null;}
     }
     case 'pause':service.pause();return {ok:true};
     case 'resume':service.resume();return {ok:true};

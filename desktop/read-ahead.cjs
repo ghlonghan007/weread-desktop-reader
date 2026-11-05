@@ -12,9 +12,9 @@ function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise
    abort(signal);worker=await open(url,signal,ownerSignal);
    async function step(){await settle(signal);abort(signal);await advance(worker,signal);}
    async function stable(old){
-    let previous='',same=0;
+    let previous='',same=0,latest;
     for(let attempt=0;attempt<40;attempt++){
-     abort(signal);const state=await inspect(worker,signal);abort(signal);
+     abort(signal);const state=await inspect(worker,signal);latest=state;abort(signal);
      if(state.status==='blocked')throw new Error('需要登录、验证或阅读权限。');
      if(!isBookURL(state.url)||bookIdentity(state.url)!==book)throw new Error('后台已离开当前书籍位置。');
      if(state.status==='ready'&&typeof state.text==='string'&&state.text.trim()){
@@ -24,7 +24,7 @@ function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise
      }
      await delay(signal);
     }
-    throw new Error('未识别到稳定的新书页，请手动翻页。');
+    const error=new Error('未识别到稳定的新书页，请手动翻页。');error.diagnostics={sameText:Boolean(old&&samePageText(latest?.text||'',old)),nextFound:latest?.nextFound===true,characters:latest?.text?.length||0};for(const key of ['scrollY','scrollHeight','viewportHeight','nextTop','nextHeight','rootTop','rootHeight','pointerBlocked']){const value=latest?.navigation?.[key];if(typeof value==='boolean'||(typeof value==='number'&&Number.isFinite(value)))error.diagnostics[key]=value;}throw error;
    }
    let current=await stable();
    for(let seek=0;!samePageText(current.text,text)&&seek<32&&current.nextFound;seek++){await step();current=await stable(current.text);}
