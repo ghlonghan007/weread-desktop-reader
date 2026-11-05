@@ -38,7 +38,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   async open(url,signal,ownerSignal){
    cancelled(signal);const bounds=view.getBounds(),zoom=view.webContents.getZoomFactor(),key=JSON.stringify([bookIdentity(url),bounds.width,bounds.height,zoom]);
    return readerPool.acquire({key,signal,ownerSignal,create:async()=>{
-   const worker=new BrowserWindow({show:false,width:bounds.width,height:bounds.height,useContentSize:true,webPreferences:{session:readerSession,preload:path.join(__dirname,'prefetch-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false,offscreen:true}});
+   const worker=new BrowserWindow({show:false,width:bounds.width,height:bounds.height,useContentSize:true,webPreferences:{session:readerSession,preload:path.join(__dirname,'prefetch-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false}});
    backgroundWindows.add(worker);worker.webContents.setZoomMode('isolated');worker.webContents.setZoomFactor(zoom);worker.webContents.on('did-finish-load',()=>{if(!worker.isDestroyed())worker.webContents.setZoomFactor(zoom);});
    worker.webContents.setWindowOpenHandler(()=>({action:'deny'}));worker.webContents.on('will-attach-webview',event=>event.preventDefault());
    for(const name of ['will-navigate','will-redirect'])worker.webContents.on(name,(event,next)=>{if(!allowedURL(next))event.preventDefault();});
