@@ -134,7 +134,7 @@
   if(!$('auto').checked){cancel('本页朗读完成。',!cloud);return;}
   const now=read();
   if(!matches(page,now)||!now.next){cancel('无法确认页面或下一页按钮，请手动翻页并重新检查。');return;}
-  const token=engine.generation,old=page;status('等待翻页完成…');if(cloud){const result=await native({action:'prepare-turn',token,auto:true,prebuffer:$('prebuffer').checked===true});if(token!==engine.generation)return;if(!result?.ok){cancel(result?.error||'翻页准备未完成。');return;}navigationPending=true;}now.next.click();
+  const token=engine.generation,old=page;status('等待翻页完成…');if(cloud){const result=await native({action:'prepare-turn',token,auto:true,prebuffer:$('prebuffer').checked===true});if(token!==engine.generation)return;if(!result?.ok){cancel(result?.error||'翻页准备未完成。');return;}navigationPending=true;}const latest=read();if(!matches(old,latest)||!latest.next){cancel('页面或下一页按钮已变化，请重新检查。');return;}latest.next.click();
   if(old.source==='ocr'){void waitOCR(old,token);return;}
   const deadline=Date.now()+10000;let candidate=null,stableSince=0;
   function wait(){

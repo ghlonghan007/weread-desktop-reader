@@ -4,12 +4,13 @@ const abort=signal=>{if(signal?.aborted)throw new DOMException('已取消','Abor
 const normalized=text=>text.replace(/\s+/gu,'');
 function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise((resolve,reject)=>{
  const timer=setTimeout(done,300);function done(){signal?.removeEventListener('abort',cancel);resolve();}function cancel(){clearTimeout(timer);signal?.removeEventListener('abort',cancel);reject(new DOMException('已取消','AbortError'));}signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
-})}){
+}),settle=async signal=>{for(let tick=0;tick<6;tick++)await delay(signal);}}){
  return async function*({page,last,url,text,signal,ownerSignal}){
   if(!isBookURL(url)||!Number.isSafeInteger(page)||!Number.isSafeInteger(last)||last<=page||last-page>6)throw new Error('后台缓存窗口无效。');
   let worker;const book=bookIdentity(url);
   try{
    abort(signal);worker=await open(url,signal,ownerSignal);
+   async function step(){await settle(signal);abort(signal);await advance(worker,signal);}
    async function stable(old){
     let previous='',same=0;
     for(let attempt=0;attempt<40;attempt++){
@@ -26,7 +27,7 @@ function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise
     throw new Error('未识别到稳定的新书页，请手动翻页。');
    }
    let current=await stable();
-   for(let seek=0;!samePageText(current.text,text)&&seek<32&&current.nextFound;seek++){await advance(worker,signal);current=await stable(current.text);}
+   for(let seek=0;!samePageText(current.text,text)&&seek<32&&current.nextFound;seek++){await step();current=await stable(current.text);}
    if(!samePageText(current.text,text)){
     const a=normalized(text),b=normalized(current.text);let prefix=0,suffix=0;while(prefix<Math.min(a.length,b.length)&&a[prefix]===b[prefix])prefix++;while(suffix<Math.min(a.length,b.length)&&a[a.length-1-suffix]===b[b.length-1-suffix])suffix++;
     const pairs=value=>new Set(Array.from({length:Math.max(0,value.length-1)},(_,i)=>value.slice(i,i+2))),ap=pairs(a),bp=pairs(b);let common=0;for(const pair of ap)if(bp.has(pair))common++;
@@ -34,7 +35,7 @@ function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise
    }
    for(let number=page+1;number<=last;number++){
     abort(signal);if(!current.nextFound)return;
-    await advance(worker,signal);const next=await stable(current.text);current=next;
+    await step();const next=await stable(current.text);current=next;
     yield {number,text:next.text,url:next.url,...(typeof next.chapter==='string'?{chapter:next.chapter.slice(0,200)}:{})};
    }
   }finally{if(worker)await close(worker);}
