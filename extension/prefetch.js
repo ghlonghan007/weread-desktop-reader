@@ -13,7 +13,7 @@
    }else{
     const box=result.root?.getBoundingClientRect();
     const nextBox=result.next?.getBoundingClientRect(),nextStyle=result.next?getComputedStyle(result.next):null;
-    response={chapter:(document.title||'').split(/\s+-\s+/u)[1]?.slice(0,200)||'',status:result.status,url:location.href,text:result.text,nextFound:result.nextFound,rect:box?{x:box.x,y:box.y,width:box.width,height:box.height}:null,navigation:{scrollY:window.scrollY,scrollHeight:document.documentElement.scrollHeight,viewportHeight:window.innerHeight,nextTop:nextBox?.top,nextHeight:nextBox?.height,rootTop:box?.top,rootHeight:box?.height,pointerBlocked:nextStyle?.pointerEvents==='none'}};
+    response={chapter:(document.title||'').split(/\s+-\s+/u)[1]?.slice(0,200)||'',status:result.status,url:location.href,text:result.text,nextFound:result.nextFound,rect:box?{x:box.x,y:box.y,width:box.width,height:box.height}:null,navigation:{scrollY:window.scrollY,scrollHeight:document.documentElement.scrollHeight,viewportHeight:window.innerHeight,nextTop:nextBox?.top,nextHeight:nextBox?.height,rootTop:box?.top,rootHeight:box?.height,pointerBlocked:nextStyle?.pointerEvents==='none',nextChapter:result.next?.textContent.trim()==='下一章',nextAnchor:result.next?.tagName==='A',canvasCount:result.root?.querySelectorAll('canvas').length||0,rootScrollTop:result.root?.scrollTop||0}};
    }
   }catch{response={...response,status:'blocked'};}
   nativeIPC.send('reader:prefetch-response',{nonce:request.nonce,response});
