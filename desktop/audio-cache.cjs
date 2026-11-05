@@ -3,6 +3,7 @@ const fs=require('node:fs/promises');const path=require('node:path');const {crea
 const abortError=()=>new DOMException('已取消','AbortError');
 function cacheKey({book,text,model,voice,engine='302'}){return createHash('sha256').update(JSON.stringify(['v3-audio',engine,book,text,model,voice])).digest('hex');}
 const {splitAudioText}=require('../extension/core.js');
+const {audioDuration}=require('./audio-timeline.cjs');
 class RollingWindow{
  constructor(){this.page=0;this.last=0;}
  enter(page){
@@ -24,6 +25,7 @@ class AudioCache{
    if(epoch!==this.epoch||signal.aborted)throw abortError();
    const data=await generate(signal);if(epoch!==this.epoch||signal.aborted)throw abortError();
    if(!Buffer.isBuffer(data)||!data.length)throw new Error('音频未完成。');
+   const duration=await audioDuration(data);if(epoch!==this.epoch||signal.aborted)throw abortError();
    const used=[...this.entries.values()].reduce((sum,item)=>sum+item.bytes,0);if(used+data.length>this.maxBytes)throw new Error('缓存空间已满，已暂停生成后续音频。');
    await fs.mkdir(this.dir,{recursive:true,mode:0o700});if(epoch!==this.epoch||signal.aborted)throw abortError();
    const extension=data.subarray(0,4).toString()==='RIFF'&&data.subarray(8,12).toString()==='WAVE'?'.wav':'.mp3';
@@ -31,7 +33,7 @@ class AudioCache{
    try{
     await fs.writeFile(temp,data,{mode:0o600});if(epoch!==this.epoch||signal.aborted)throw abortError();
     await fs.rename(temp,file);if(epoch!==this.epoch||signal.aborted){await fs.rm(file,{force:true});throw abortError();}
-    this.entries.set(key,{file,bytes:data.length});return file;
+    this.entries.set(key,{file,bytes:data.length,duration});return file;
    }finally{await fs.rm(temp,{force:true});}
   });
   this.jobs.set(key,job);this.tail=job.catch(()=>{});
