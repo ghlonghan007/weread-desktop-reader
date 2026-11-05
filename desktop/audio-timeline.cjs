@@ -14,8 +14,8 @@ function pageTime(durations,index=0,time=0){
 }
 function locateTime(durations,seconds){
  const {available}=pageTime(durations);if(!Number.isFinite(seconds)||seconds<0||seconds>available||available<=0)throw new Error('该位置的音频尚未缓存或时间无效。');
- let remaining=seconds;
- for(let index=0;index<durations.length;index++){const duration=durations[index];if(!validDuration(duration))break;if(remaining<duration||seconds===available&&remaining<=duration)return {index,offset:Math.min(remaining,Math.max(0,duration-.05))};remaining-=duration;}
+ let start=0;
+ for(let index=0;index<durations.length;index++){const duration=durations[index];if(!validDuration(duration))break;const end=start+duration;if(seconds<end||seconds===available&&end===available)return {index,offset:Math.min(seconds-start,Math.max(0,duration-.05))};start=end;}
  throw new Error('该位置的音频尚未缓存。');
 }
 module.exports={audioDuration,pageTime,locateTime,validDuration};
