@@ -20,6 +20,12 @@ def main():
     text = request.get('text')
     if not isinstance(text, str) or not text.strip() or len(text) > 120:
         raise ValueError('invalid text')
+    instruct = request.get('instruct', '声音自然清晰，以平稳的普通话叙述，语气亲切，保持同一个人的音色。')
+    seed = request.get('seed', 42)
+    if not isinstance(instruct, str) or not instruct.strip() or len(instruct) > 240:
+        raise ValueError('invalid voice instruction')
+    if type(seed) is not int or not 0 <= seed <= 2147483647:
+        raise ValueError('invalid voice seed')
     runtime = pathlib.Path(options.runtime)
     destination = pathlib.Path(options.output)
     temporary = destination.with_suffix('.part')
@@ -35,7 +41,8 @@ def main():
             mx.set_cache_limit(256 * 1024**2)
             args = fast.parse_args(['--model', str(runtime / 'models/Breeze-TTS-2-mlx-4bit'), '--no-play', '--runs', '1', '--depth-mode', 'cached', '--max-tokens', '2400'])
             args.text = text
-            args.instruct = '声音自然清晰，以平稳的普通话叙述，语气亲切，保持同一个人的音色。'
+            args.instruct = instruct
+            args.seed = seed
             started = time.perf_counter()
             model = load_model(args.model)
             mx.synchronize()
