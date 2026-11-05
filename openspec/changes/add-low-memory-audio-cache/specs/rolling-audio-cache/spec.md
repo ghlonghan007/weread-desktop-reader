@@ -20,3 +20,17 @@
 #### Scenario: Voice or layout changes
 - **WHEN** 用户修改音色或排版，使当前缓存键不再匹配
 - **THEN** 系统取消旧生成任务，保留当前用户位置并重新准备对应缓存。
+
+### Requirement: Prepared page reuse
+系统 MUST 在前台原始正文与已准备页通过保守的有序匹配后，复用该页的已校验排版及语音缓存，不重复调用 Agent 或 TTS。
+
+#### Scenario: OCR punctuation differs
+- **WHEN** 完整正文仅有普通标点或空白差异，且数字标点及正文汉字顺序一致
+- **THEN** 系统可以复用预取结果，前台仍核验当前画面；正文或数字含义不同不得视为命中。
+
+### Requirement: Optional initial buffering
+系统 SHALL 默认先准备当前页及后5页完整音频，允许提前播放并显示真实完成页数。
+
+#### Scenario: Play before buffer completes
+- **WHEN** 用户点击立即播放
+- **THEN** 系统释放开播等待并继续后台准备；停止时取消等待和旧作业，不能晚到后自动开播。

@@ -173,7 +173,7 @@
  $('check-ahead').onclick=async()=>{
   if(!globalThis.WeReadNativeSpeech){status('检查预取需使用桌面版。');return;}
   if((!automatic&&!$('confirmed').checked)||page?.status!=='ready'||!matches(page,read())){status(automatic?'请先整理本页文字，再检查预取。':'请先检查本页并核对文字预览。');return;}
-  cancel();const token=engine.generation;engine.state='extracting';status('正在验证后台下一页，不生成计费音频…');
+  cancel();const token=engine.generation;engine.state='extracting';status('正在检查当前及后9页，不生成语音…');
   try{const result=await native({action:'check-ahead',text:page.rawText||page.text});if(token!==engine.generation)return;engine.state='idle';status(result.ok?`后台预取验证通过：已独立读取后 ${result.pages||1} 页。`:result.error||'后台预取暂不可用。');}
   catch{if(token===engine.generation){engine.state='idle';status('后台预取验证未完成，请重试。');}}
  };

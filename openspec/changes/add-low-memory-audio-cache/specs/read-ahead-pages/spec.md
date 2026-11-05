@@ -13,3 +13,17 @@
 #### Scenario: Synthesis slower than playback
 - **WHEN** 当前页播放完而后续音频仍在生成
 - **THEN** 系统停留于明确的缓冲状态，不跳读、不假报完成，也不将合成结束事件误认为音频已播完。
+
+### Requirement: Refill continues from known position
+系统 SHALL 从已知末页继续下一批读取，复用同一会话的后台阅读位置，前台自动翻页的程序滚动不能取消预取。
+
+#### Scenario: Page four extends target
+- **WHEN** 播放进入第4页而后台已读至第6页
+- **THEN** 系统从第6页继续读第7–10页；真实用户跳转、缩放或停止后取消旧窗口。
+
+### Requirement: Formatting failure preserves ordered text
+系统 SHALL 在单页 Agent 网络或计划校验失败时保留原始顺序做本地排版并标记，不自动重试请求。
+
+#### Scenario: Invalid model paragraph plan
+- **WHEN** 阅读中的模型计划没有通过完整性检查
+- **THEN** 系统不采用该计划的改写内容，使用本地有序正文继续准备；取消不得触发降级，独立设置测试仍报告严格错误。

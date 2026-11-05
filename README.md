@@ -2,7 +2,7 @@
 
 在电脑上登录微信读书，朗读账号可访问的书籍，读完自动翻页续读。
 
-当前 Mac 0.0.9 提供 Electron 桌面版：点击朗读后自动识别、整理、播放，无需人工核对。正文支持独立缩放（50%–150%，可恢复 100%），正文 Agent 支持自定义 OpenAI 兼容 Base URL、模型和独立密钥；未启用时本地自动排版。语音继续支持系统声音、302 豆包/Gemini 3.8 Flash TTS 与滚动磁盘缓存。本地 Breeze 4bit 已接入，按段生成并退出模型进程；已安装的环境和权重留在本机资源目录。真实后台多页、跨章和进度恢复仍未全部验收。
+当前 Mac 0.0.10 提供 Electron 桌面版：点击朗读后自动识别、整理、播放，无需人工核对。正文支持独立缩放（50%–150%，可恢复 100%），正文 Agent 支持自定义 OpenAI 兼容 Base URL、模型和独立密钥；未启用时本地自动排版。语音支持系统声音、302 豆包/Gemini 3.8 Flash TTS 与本地 Breeze 4bit。新增首轮先缓存后5页、立即播放和真实缓存进度；相同书页复用已排版文字及磁盘音频。Breeze 每段生成后退出模型进程；已安装的环境和权重留在本机资源目录。跨章、长期连读和进度恢复仍未全部验收。
 
 ## 使用桌面版
 
@@ -17,6 +17,8 @@
 [正文缩放与真实 Agent 验证](docs/reader-density-2026-11-03.md)：100% / 80% OCR 对比、快捷键和当前限制。
 
 [本地 Breeze 使用说明](docs/local-breeze-guide.md)：资源检查、本地试听、分段生成和自动释放内存。
+
+[预缓存修复与实测](docs/prefetch-fix-2026-11-05.md)：首次准备1–6页、第4页补至10页、缓存命中与等待的区别。
 
 ## 开发
 
@@ -33,7 +35,7 @@ npm start
 
 ## OpenSpec
 
-当前变更：`integrate-local-breeze`（本地语音接入）；`improve-reader-density`（正文缩放及实际 Agent 验证）；`add-configurable-layout-agent`（自动排版及一键朗读）已完成；浅色界面变更为 `apply-light-reader-interface`。302 与缓存变更为 `add-low-memory-audio-cache`；真实后台多页、跨章和长期连读验收仍未全部完成。
+当前变更：`integrate-local-breeze`（本地语音接入）；`improve-reader-density`（正文缩放及实际 Agent 验证）；`add-configurable-layout-agent`（自动排版及一键朗读）已完成；浅色界面变更为 `apply-light-reader-interface`。302 与缓存变更为 `add-low-memory-audio-cache`：本轮实际十页读取及 Breeze 补至第10页、缓存复用已通过；真实账号权限边界、长期跨章及同口径内存验收仍保留待办。
 
 - [提案](openspec/changes/desktop-read-aloud-mvp/proposal.md)
 - [设计](openspec/changes/desktop-read-aloud-mvp/design.md)
