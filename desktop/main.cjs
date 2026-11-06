@@ -94,7 +94,7 @@ async function createWindow(){
  for(const event of ['will-navigate','will-redirect'])view.webContents.on(event,(e,url)=>{if(!allowedURL(url)){e.preventDefault();status('已停止离开微信读书的导航。');}});
  view.webContents.setWindowOpenHandler(({url})=>{if(allowedURL(url))void load(url);else status('该链接不在当前支持的官方站点范围内。');return {action:'deny'};});
  view.webContents.on('will-attach-webview',event=>event.preventDefault());
- view.webContents.on('render-process-gone',()=>status('阅读页面已停止，请刷新重试。'));
+ view.webContents.on('render-process-gone',()=>{speechHost?.stop();pageLock.set(false);uiHost?.clear();status('阅读页面已停止，请刷新重试。');});
  win.webContents.on('will-navigate',event=>event.preventDefault());
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  const ownedView=view;
