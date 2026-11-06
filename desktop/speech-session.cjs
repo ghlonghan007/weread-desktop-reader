@@ -14,7 +14,26 @@ class SpeechSession{
  durations(){const s=this.session,page=s?.pages.get(s.current);return page?page.identities.map(i=>this.cache.entries.get(cacheKey(i))?.duration||null):[];}
  timeline(){const s=this.session,p=s?.playback;if(!p)return null;const times=pageTime(this.durations(),p.index,p.time);return {id:p.id,page:s.current,index:p.index,...times,active:p.active,paused:this.player.paused===true,canSeek:p.active&&!s.waiting&&!s.navigation&&times.available>0};}
  audioProgress({meta,time,duration}){const s=this.session,p=s?.playback;if(!p||meta?.pageId!==p.id||meta.attempt!==s.playAttempt||meta.index!==p.index||!validDuration(duration)||!Number.isFinite(time)||time<0||time>duration)return;const identity=s.pages.get(s.current)?.identities[p.index],entry=identity&&this.cache.entries.get(cacheKey(identity));if(entry)entry.duration=duration;p.time=time;this.notifyTimeline();}
- seekTarget({id,seconds}={}){const s=this.session,p=s?.playback;if(!p||p.id!==id||!this.timeline().canSeek)throw new Error('本页播放已变化，无法跳转。');return locateTime(this.durations(),seconds);}
+ lyrics(){
+  const s=this.session,p=s?.playback,page=s?.pages.get(s.current);if(!p||!page)return null;
+  let start=0;
+  const cues=page.identities.map((identity,index)=>{
+   const entry=this.cache.entries.get(cacheKey(identity)),duration=validDuration(entry?.duration)?entry.duration:null;
+   const cue={index,text:identity.text,start,duration,ready:Boolean(entry)};
+   start=start!==null&&duration!==null?start+duration:null;return cue;
+  });
+  return {id:p.id,page:s.current,index:p.index,active:p.active,paused:this.player.paused===true,canSelect:p.active&&!s.waiting&&!s.navigation,cues};
+ }
+ seekTarget(request={}){
+  const {id,seconds}=request,s=this.session,p=s?.playback;
+  if(!p||p.id!==id||!p.active||s.waiting||s.navigation)throw new Error('本页播放已变化，无法跳转。');
+  if(Object.hasOwn(request,'index')){
+   const index=request.index,page=s.pages.get(s.current);
+   if(Object.hasOwn(request,'seconds')||!Number.isSafeInteger(index)||index<0||index>=page.identities.length)throw new Error('正文段落位置无效。');
+   return {index,offset:0};
+  }
+  return locateTime(this.durations(),seconds);
+ }
  seek(request){const s=this.checked(request),target=this.seekTarget(request);s.playAttempt++;this.player.interrupt();Object.assign(s.playback,{index:target.index,time:target.offset});this.notifyTimeline();return target;}
  cachedPage({url,text}){if(!isBookURL(url)||typeof text!=='string'||!text.trim()||text.length>50000)return {matched:false};const config=this.config(),signature=this.signature(config),book=bookIdentity(url),sources=[this.session,this.prepared].filter(x=>x&&x.book===book&&x.signature===signature);for(const source of sources){const pages=source.pages instanceof Map?[...source.pages.values()]:source.pages;const found=pages.find(p=>samePageText(p.rawText||p.text,text));if(found)return {matched:true,text:found.text,rawText:found.rawText||found.text,agent:found.agent===true,fallback:found.fallback===true};}return {matched:false};}
  peekNext({url,text}){const s=this.session;if(!s||!isBookURL(url)||bookIdentity(url)!==s.book||typeof text!=='string'||text.length>50000)return {matched:false};const found=s.pages.get(s.current+1);return found&&samePageText(found.rawText||found.text,text)?{known:true,matched:true,text:found.text,agent:found.agent===true,fallback:found.fallback===true}: {known:Boolean(found),matched:false};}
