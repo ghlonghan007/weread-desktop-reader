@@ -210,6 +210,8 @@
   };
  }
  // Cancel before the site's handlers can turn a page. Panel actions are inside the shadow tree.
+ const pageLocked=()=>automatic&&['extracting','formatting','buffering','speaking','paused','turning'].includes(engine.state);
+ for(const kind of ['wheel','pointerdown','touchstart','keydown','click'])window.addEventListener(kind,e=>{if(e.isTrusted&&pageLocked()&&!e.composedPath().includes(host)){e.preventDefault();e.stopImmediatePropagation();}},{capture:true,passive:false});
  document.addEventListener('click',e=>{if(e.isTrusted&&!e.composedPath().includes(host)&&(page||['speaking','paused','turning','extracting','formatting','buffering'].includes(engine.state)))invalidate('页面操作已停止朗读，请重新检查。');},true);
  document.addEventListener('keydown',e=>{if(!e.composedPath().includes(host)&&['ArrowLeft','ArrowRight','PageDown','PageUp',' '].includes(e.key))invalidate('键盘导航已停止朗读，请重新检查。');},true);
  const observer=new MutationObserver(()=>{
