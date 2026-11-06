@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('reader',Object.freeze({
  onCache:callback=>{ipcRenderer.on('reader:cache-state',(_event,value)=>callback(value));},
  onPanel:callback=>{ipcRenderer.on('reader:panel-state',(_event,value)=>callback(value));},
  onAudio:callback=>{ipcRenderer.on('reader:audio',(_event,command)=>callback(command));},
+ onLyrics:callback=>{ipcRenderer.on('reader:lyrics',(_event,value)=>callback(value));},
  onTimeline:callback=>{ipcRenderer.on('reader:timeline',(_event,value)=>callback(value));},
  seekAudio:request=>ipcRenderer.invoke('reader:seek-audio',request),
  audioProgress:result=>ipcRenderer.send('reader:audio-progress',result),

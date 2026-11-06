@@ -196,9 +196,9 @@
    const actions={inspect:'inspect',start:'start',pause:'pause',resume:'resume',stop:'stop',sample:'sample','check-ahead':'check-ahead'};
    if(command?.action==='play-now'){await native({action:'play-now',token:engine.generation});return;}
    if(command?.action==='seek-audio'){
-    if(!cloud||!['speaking','paused'].includes(engine.state)||typeof command.id!=='string'||command.id.length>100||!Number.isFinite(command.seconds)||command.seconds<0)return;
+    if(!cloud||!['speaking','paused'].includes(engine.state)||typeof command.id!=='string'||command.id.length>100||(Object.hasOwn(command,'index')?(!Number.isSafeInteger(command.index)||command.index<0):(!Number.isFinite(command.seconds)||command.seconds<0)))return;
     if(!matches(page,read())){invalidate('页面已变化，请重新朗读。');return;}
-    const token=engine.generation,serial=++utterSerial;try{const result=await native({action:'seek',id:command.id,seconds:command.seconds,token});if(token!==engine.generation||serial!==utterSerial)return;if(!result?.ok||!Number.isSafeInteger(result.index)||result.index<0||result.index>=engine.sentences.length||!Number.isFinite(result.offset)||result.offset<0){cancel(result?.error||'音频位置无法跳转。');return;}engine.index=result.index;engine.pending=false;speak(result.offset);}catch{if(token===engine.generation&&serial===utterSerial)cancel('音频位置跳转失败。');}return;
+    const token=engine.generation,serial=++utterSerial;try{const result=await native({action:'seek',id:command.id,...(Object.hasOwn(command,'index')?{index:command.index}:{seconds:command.seconds}),token});if(token!==engine.generation||serial!==utterSerial)return;if(!result?.ok||!Number.isSafeInteger(result.index)||result.index<0||result.index>=engine.sentences.length||!Number.isFinite(result.offset)||result.offset<0){cancel(result?.error||'音频位置无法跳转。');return;}engine.index=result.index;engine.pending=false;speak(result.offset);}catch{if(token===engine.generation&&serial===utterSerial)cancel('音频位置跳转失败。');}return;
    }
    if(actions[command?.action])await $(actions[command.action]).onclick();
    else if(command?.action==='invalidate')invalidate('正文缩放已变化，点击朗读重新识别。');
