@@ -34,7 +34,7 @@ class SpeechSession{
   }
   return locateTime(this.durations(),seconds);
  }
- seek(request){const s=this.checked(request),target=this.seekTarget(request);s.playAttempt++;this.player.interrupt();Object.assign(s.playback,{index:target.index,time:target.offset});this.notifyTimeline();return target;}
+ seek(request){const s=this.checked(request),target=this.seekTarget(request);this.cache.prioritize(s.pages.get(s.current).identities[target.index]);s.playAttempt++;this.player.interrupt();Object.assign(s.playback,{index:target.index,time:target.offset});this.notifyTimeline();return target;}
  cachedPage({url,text}){if(!isBookURL(url)||typeof text!=='string'||!text.trim()||text.length>50000)return {matched:false};const config=this.config(),signature=this.signature(config),book=bookIdentity(url),sources=[this.session,this.prepared].filter(x=>x&&x.book===book&&x.signature===signature);for(const source of sources){const pages=source.pages instanceof Map?[...source.pages.values()]:source.pages;const found=pages.find(p=>samePageText(p.rawText||p.text,text));if(found)return {matched:true,text:found.text,rawText:found.rawText||found.text,agent:found.agent===true,fallback:found.fallback===true};}return {matched:false};}
  peekNext({url,text}){const s=this.session;if(!s||!isBookURL(url)||bookIdentity(url)!==s.book||typeof text!=='string'||text.length>50000)return {matched:false};const found=s.pages.get(s.current+1);return found&&samePageText(found.rawText||found.text,text)?{known:true,matched:true,text:found.text,agent:found.agent===true,fallback:found.fallback===true}: {known:Boolean(found),matched:false};}
  async begin({url,text,rawText=text,token,continuous=false,prebuffer=false,agent=false,fallback=false}){
