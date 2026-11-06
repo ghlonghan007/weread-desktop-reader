@@ -32,3 +32,21 @@
 #### Scenario: 含g的书籍跨章
 - **WHEN** 当前书与后页URL使用同一23或24位字母数字前缀但章节编码不同
 - **THEN** 允许取页和缓存接续，不报离开当前书籍位置；不同前缀仍拒绝
+
+### Requirement: 独立Breeze云端渠道
+系统 SHALL 提供Breeze Developer API渠道、独立加密密钥和voice_id，MUST 使用固定官方接口且不把密钥或正文写入日志。系统 SHALL 接入统一自动翻页和缓存；不得因轮询或失败重复提交合成。
+
+#### Scenario: 独立保存与试听
+- **WHEN** 保存Breeze云端密钥、voice_id并试听
+- **THEN** 密钥只加密落盘，302和Agent配置保持独立；请求使用xi-api-key、breeze-tts-2及指定voice_id，返回完整MP3后播放
+
+#### Scenario: 云端异常与取消
+- **WHEN** 云端返回202、额度错误、无效音频或用户停止
+- **THEN** 202只查询同一任务；错误不自动重试POST或回退其他渠道，取消结果不播放
+
+### Requirement: 素心雅韵预设
+系统 SHALL 将用户提供的“素心雅韵”名称与描述加入本地声音目录，复用固定参考机制。
+
+#### Scenario: 选择新预设
+- **WHEN** 在本地Breeze声音预设中选择素心雅韵
+- **THEN** 显示用户描述，保持稳定ID、种子及独立缓存身份，目录数量显示21项
