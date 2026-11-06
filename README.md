@@ -2,7 +2,9 @@
 
 在电脑上登录微信读书，朗读账号可访问的书籍，读完自动翻页续读。
 
-当前 Mac 0.0.11 提供 Electron 桌面版：点击朗读后自动识别、整理、播放，无需人工核对。正文支持独立缩放（50%–150%，可恢复 100%），正文 Agent 支持自定义 OpenAI 兼容 Base URL、模型和独立密钥；未启用时本地自动排版。语音支持系统声音、302 豆包/Gemini 3.8 Flash TTS 与本地 Breeze 4bit。支持首轮先缓存后5页、立即播放和真实缓存进度；相同书页复用已排版文字及磁盘音频。新增本页音频进度条、时间显示和已缓存位置拖动。Breeze 每段生成后退出模型进程；已安装的环境和权重留在本机资源目录。跨章、长期连读和进度恢复仍未全部验收。
+当前 Mac 0.0.13 提供 Electron 桌面版：打开书后点击“朗读”，自动识别、排版、播放与翻页，后台同时准备后5页；已有缓存直接复用，默认不等六页全部合成。主按钮兼作暂停/继续，另有停止。书页默认50%，朗读时固定50%并锁住页面手动操作，停止或错误后解锁。
+
+语音支持系统声音、302 豆包/Gemini、Breeze 官方云端 API，以及本地 Breeze 4bit。Breeze云端使用独立加密密钥和固定voice_id；本地提供21款声音风格（含“素心雅韵”），按需建立固定参考音频，跨段复用，每段生成后退出模型进程。正文 Agent 支持自定义 OpenAI 兼容 Base URL、模型和独立密钥。界面显示真实已读取页、音频完成页/段和本页进度；本地合成慢于播放时仍会等待，不能承诺无缝或长时间连读。
 
 ## 使用桌面版
 
@@ -22,6 +24,12 @@
 
 [本页播放器进度条](docs/playback-progress-2026-11-05.md)：显示真实时间，拖动已缓存位置，暂停回听及验证范围。
 
+[Breeze 21个声音预设](docs/breeze-voices-2026-11-06.md)：完整目录、选择试听和声音设计边界。
+
+[Breeze 云端 API](docs/breeze-api-guide.md)：独立密钥、固定音色、连接检查与试听。
+
+[一键听读与本轮验证](docs/continuous-reading-2026-11-06.md)：50%锁定、跨段参考、默认后台缓存及真实验证范围。
+
 ## 开发
 
 ```sh
@@ -37,7 +45,7 @@ npm start
 
 ## OpenSpec
 
-当前新增 `add-page-playback-progress`：本页音频时间轴与缓存拖动。
+当前新增 `fix-continuous-breeze-reading`：固定参考、默认50%锁定、一键听读、后台缓存和Breeze云端；`add-breeze-voice-presets`：原20款目录由本轮扩充为21款；`add-page-playback-progress`：本页音频时间轴与缓存拖动。
 
 当前变更：`integrate-local-breeze`（本地语音接入）；`improve-reader-density`（正文缩放及实际 Agent 验证）；`add-configurable-layout-agent`（自动排版及一键朗读）已完成；浅色界面变更为 `apply-light-reader-interface`。302 与缓存变更为 `add-low-memory-audio-cache`：本轮实际十页读取及 Breeze 补至第10页、缓存复用已通过；真实账号权限边界、长期跨章及同口径内存验收仍保留待办。
 
