@@ -13,7 +13,7 @@
  <label>语速 <input id="rate" aria-label="语速" type="range" min="0.5" max="2" step="0.1" value="1"><span id="speed">1.0×</span></label>
  <details><summary>本页文字预览</summary><textarea id="preview" readonly aria-label="本页文字预览"></textarea></details>
  <label><input id="confirmed" type="checkbox">已核对预览是当前页正文</label>
- <label><input id="prebuffer" type="checkbox" checked>开播前先缓存后5页</label>
+ <label><input id="prebuffer" type="checkbox">开播前先缓存后5页</label>
  <label><input id="auto" type="checkbox" checked>读完自动翻页</label>
  <button id="start">朗读本页</button><button id="pause">暂停</button><button id="resume">继续</button><button id="stop">停止</button>
  <small>识别不到文字时不会翻页。最小化、跨章及页面适配尚待实测。</small></section>`;
@@ -62,7 +62,7 @@
  function cancel(message,notifyNative=true){utterSerial++;if(notifyNative){navigationPending=false;recoveryPending=false;}engine.stop();if(automatic&&notifyNative)void layoutNative({action:'cancel'}).catch(()=>{});clearTimeout(turnTimer);synth?.cancel();if(cloud&&notifyNative)void native({action:'cancel'}).catch(()=>{});active=null;if(message)status(message);else publish();}
  function loadSpeech(){
   if(!globalThis.WeReadNativeSpeech)return;
-  speechReady=native({action:'status'}).then(result=>{speechConfig=result||{};$('auto').checked=result?.auto!==false;$('prebuffer').checked=result?.prebuffer!==false;if(Number.isFinite(result?.rate)&&result.rate>=.5&&result.rate<=2){$('rate').value=String(result.rate);$('speed').textContent=Number(result.rate).toFixed(1)+'×';}cloud=['302','breeze','breeze-api'].includes(result?.engine);$('backend').textContent=result?.engine==='breeze'?'本地 Breeze · '+(result.breezeVoice?.name||'原声旁白'):result?.engine==='breeze-api'?'Breeze 云端 · '+result.voice:cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;publish();if(result?.continuation?.auto&&automatic&&!recoveryStarted){recoveryStarted=true;recoveryPending=true;void (async()=>{await speechReady;$('auto').checked=true;$('prebuffer').checked=result.continuation.prebuffer!==false;for(let attempt=0;attempt<10&&recoveryPending;attempt++){if(await refresh(true)){if(recoveryPending){recoveryPending=false;startPage(true);}return;}if(!recoveryPending||read().status==='blocked')break;await new Promise(resolve=>setTimeout(resolve,500));}if(recoveryPending)cancel('跨章正文尚未就绪，已停止。');})();}}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
+  speechReady=native({action:'status'}).then(result=>{speechConfig=result||{};$('auto').checked=result?.auto!==false;$('prebuffer').checked=false;if(Number.isFinite(result?.rate)&&result.rate>=.5&&result.rate<=2){$('rate').value=String(result.rate);$('speed').textContent=Number(result.rate).toFixed(1)+'×';}cloud=['302','breeze','breeze-api'].includes(result?.engine);$('backend').textContent=result?.engine==='breeze'?'本地 Breeze · '+(result.breezeVoice?.name||'原声旁白'):result?.engine==='breeze-api'?'Breeze 云端 · '+result.voice:cloud?`302 云端语音${result.hasKey?'':'（请在顶部语音设置填写密钥）'}`:'系统语音';$('voice').disabled=cloud;publish();if(result?.continuation?.auto&&automatic&&!recoveryStarted){recoveryStarted=true;recoveryPending=true;void (async()=>{await speechReady;$('auto').checked=true;$('prebuffer').checked=result.continuation.prebuffer!==false;for(let attempt=0;attempt<10&&recoveryPending;attempt++){if(await refresh(true)){if(recoveryPending){recoveryPending=false;startPage(true);}return;}if(!recoveryPending||read().status==='blocked')break;await new Promise(resolve=>setTimeout(resolve,500));}if(recoveryPending)cancel('跨章正文尚未就绪，已停止。');})();}}).catch(()=>{status('无法读取语音设置，请重新打开阅读器。');});
  }
  globalThis.WeReadSpeechSettingsChanged=()=>{page=null;$('confirmed').checked=false;cancel('语音设置已变化，请重新检查正文。',false);loadSpeech();};
  globalThis.WeReadSpeechStopped=()=>cancel('当前朗读已停止。',false);
@@ -117,7 +117,7 @@
   void (async()=>{
    await speechReady;if(before!==engine.generation)return;
    const token=engine.start(cloud?WeReadCore.splitAudioText(page.text,speechConfig.engine==='breeze'?120:600):WeReadCore.split(page.text));
-   if(cloud){status(speechConfig.engine==='breeze'?'本地 Breeze 正在准备本页音频，首次需要等待…':speechConfig.engine==='breeze-api'?'Breeze 云端正在准备本页音频…':'302 正在准备本页音频…');const result=await native({action:'begin',text:page.text,rawText:page.rawText||page.text,agent:page.layoutAgent===true,fallback:page.fallback===true,token,continuous,prebuffer:!continuous&&$('prebuffer').checked===true});if(token!==engine.generation)return;if(!result?.ok){cancel(result?.error||'音频未准备好。');return;}if(typeof result.text==='string'&&result.text.length<=50000){page.text=result.text;$('preview').value=page.text;engine.sentences=WeReadCore.splitAudioText(page.text,speechConfig.engine==='breeze'?120:600);}if(result.buffering){engine.state='buffering';status('正在预缓存当前及后5页，可点击立即播放…');const buffered=await native({action:'wait-buffer',token});if(token!==engine.generation)return;if(!buffered?.ok){cancel(buffered?.error||'预缓存未完成。');return;}engine.state='speaking';publish();}}
+   if(cloud){status(speechConfig.engine==='breeze'?'本地 Breeze 正在准备本页音频，首次需要等待…':speechConfig.engine==='breeze-api'?'Breeze 云端正在准备本页音频…':'302 正在准备本页音频…');const result=await native({action:'begin',text:page.text,rawText:page.rawText||page.text,agent:page.layoutAgent===true,fallback:page.fallback===true,token,continuous,prebuffer:false});if(token!==engine.generation)return;if(!result?.ok){cancel(result?.error||'音频未准备好。');return;}if(typeof result.text==='string'&&result.text.length<=50000){page.text=result.text;$('preview').value=page.text;engine.sentences=WeReadCore.splitAudioText(page.text,speechConfig.engine==='breeze'?120:600);}if(result.buffering){engine.state='buffering';status('正在预缓存当前及后5页，可点击立即播放…');const buffered=await native({action:'wait-buffer',token});if(token!==engine.generation)return;if(!buffered?.ok){cancel(buffered?.error||'预缓存未完成。');return;}engine.state='speaking';publish();}}
    speak();
   })().catch(()=>{if(before+1===engine.generation)cancel('语音准备失败，请重试。');});
  }
@@ -179,7 +179,7 @@
   catch{if(token===engine.generation){engine.state='idle';status('后台预取验证未完成，请重试。');}}
  };
  $('start').onclick=async()=>{
-  if(automatic){if(['extracting','formatting','buffering','speaking','paused','turning'].includes(engine.state))return;if(!await refresh())return;cancel();startPage();return;}
+  if(automatic){if(['extracting','formatting','buffering','speaking','paused','turning'].includes(engine.state))return;let reusable=page?.status==='ready'&&page.formatted&&matches(page,read());if(reusable&&page.source==='ocr'){const token=engine.generation;try{const check=await captureNative(page,token,true);if(token!==engine.generation)return;reusable=check?.ok&&check.hash===page.hash&&matches(page,read());}catch{reusable=false;}}if(!reusable&&!await refresh())return;cancel();startPage();return;}
   const now=read();
   if(!$('confirmed').checked||!matches(page,now)||page?.status!=='ready'){status('请先检查本页并核对文字预览。');return;}
   cancel();startPage();
