@@ -8,3 +8,4 @@ test('缩放仅接受本地主框架，先使旧作业失效再改变正文，�
 test('非法比例与非阅读状态不写偏好；快速缩放按顺序执行',async()=>{
  const h=setup(),request=h.handlers.get('reader:set-zoom');assert.equal((await request(h.event,0)).ok,false);h.context.mode='home';assert.equal((await request(h.event,.8)).ok,false);assert.equal(h.calls.length,0);h.context.mode='reader';await Promise.all([request(h.event,'out'),request(h.event,'out')]);assert.equal(h.library.zoom,.8);h.host.dispose();
 });
+test('页面锁定期间禁止缩放且不取消现有朗读缓存',async()=>{const h=setup();h.context.locked=true;assert.equal((await h.handlers.get('reader:set-zoom')(h.event,'out')).ok,false);assert.equal(h.calls.length,0);h.host.dispose();});
