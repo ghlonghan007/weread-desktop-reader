@@ -102,4 +102,4 @@ class SpeechSettings{
   finally{await fs.promises.rm(temp,{force:true});}
  }
 }
-module.exports={synthesize302,SpeechSettings,DEFAULTS};
+module.exports={synthesize302,SpeechSettings,DEFAULTS,validateConfig};

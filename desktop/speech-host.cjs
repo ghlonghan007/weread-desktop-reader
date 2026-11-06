@@ -1,9 +1,9 @@
 'use strict';
 const {BrowserWindow,ipcMain,safeStorage,net}=require('electron');const path=require('node:path');const fs=require('node:fs');
 const {pathToFileURL}=require('node:url');const {randomUUID,createHash}=require('node:crypto');
-const {SpeechSettings,synthesize302}=require('./cloud-speech.cjs');const {AudioCache}=require('./audio-cache.cjs');
+const {SpeechSettings,synthesize302,validateConfig}=require('./cloud-speech.cjs');const {AudioCache}=require('./audio-cache.cjs');
 const {AudioPlayer}=require('./audio-player.cjs');const {SpeechSession}=require('./speech-session.cjs');const {createReadAhead}=require('./read-ahead.cjs');
-const {allowedURL,isBookURL,bookIdentity}=require('./policy.cjs');const {ReaderLeasePool}=require('./reader-lease.cjs');const {cropRect,recognizePNG}=require('./ocr-service.cjs');const {reflow}=require('../extension/ocr-layout.js');
+const {allowedURL,isBookURL,bookIdentity}=require('./policy.cjs');const {ReaderLeasePool}=require('./reader-lease.cjs');const {cropRect,recognizePNG}=require('./ocr-service.cjs');const {reflow,hasBody}=require('../extension/ocr-layout.js');
 const {AgentSettings,LayoutAgent,input:layoutInput,localFormat}=require('./layout-agent.cjs');const {BreezeSpeech}=require('./breeze-speech.cjs');
 const {getVoice}=require('./breeze-voices.cjs');const {BreezeAPISettings,synthesizeBreezeAPI,checkBreezeAPI,voiceID}=require('./breeze-api.cjs');
 const SAMPLE='你好，这是微信读书朗读器的语音测试。后续页面会提前准备，音频在本机按段播放。';
@@ -63,7 +63,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
     const hash=createHash('sha256').update(png).digest('hex'),check=await worker.webContents.capturePage(rect,{stayHidden:true,stayAwake:true});
     if(createHash('sha256').update(check.toPNG()).digest('hex')!==hash)return {...result,status:'loading'};
     const text=reflow(lines,{chapter:result.chapter});
-    if(text&&!/^第[零〇一二三四五六七八九十百千万两0-9]+[章节回卷部篇集]$/u.test(text))return {...result,status:'ready',text,hash};
+    if(hasBody(text,{chapter:result.chapter}))return {...result,status:'ready',text,hash};
    }
    return result;
   },
@@ -103,7 +103,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    if(request.action==='check-breeze'){breeze.paths(request.breezeRoot);return {ok:true,breeze:{root:request.breezeRoot,ready:true,detail:'4bit 本地资源已就绪 · 每段生成后卸载模型'}};}
    if(request.action==='check-breeze-api')return {ok:true,...await checkBreezeAPI({voice:breezeAPI.voice,apiKey:breezeAPI.getKey(),fetchImpl:(...args)=>net.fetch(...args)})};
    if(request.action==='get')return {ok:true,...settings.public(),...summary()};
-   if(request.action==='save'){if(request.rate!==undefined&&(!Number.isFinite(request.rate)||request.rate<.5||request.rate>2))throw new Error('语速设置无效。');if(request.engine==='breeze-api')voiceID(request.breezeAPIVoice===undefined?breezeAPI.voice:request.breezeAPIVoice);if(request.engine==='breeze'){getVoice(request.breezeVoiceId===undefined?breeze.voiceId:request.breezeVoiceId);breeze.paths(request.breezeRoot);service.cancel();breeze.cancel();await breeze.configure(request.breezeRoot,request.breezeVoiceId);}if(request.engine==='breeze-api')await breezeAPI.save({voice:request.breezeAPIVoice,apiKey:request.breezeAPIKey});await settings.save(request);if(request.rate!==undefined)await setRate(request.rate);service.cancel({forget:true});await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
+   if(request.action==='save'){validateConfig(request);if(request.rate!==undefined&&(!Number.isFinite(request.rate)||request.rate<.5||request.rate>2))throw new Error('语速设置无效。');if(request.engine==='breeze-api')voiceID(request.breezeAPIVoice===undefined?breezeAPI.voice:request.breezeAPIVoice);if(request.engine==='breeze'){getVoice(request.breezeVoiceId===undefined?breeze.voiceId:request.breezeVoiceId);breeze.paths(request.breezeRoot);service.cancel();breeze.cancel();await breeze.configure(request.breezeRoot,request.breezeVoiceId);}if(request.engine==='breeze-api')await breezeAPI.save({voice:request.breezeAPIVoice,apiKey:request.breezeAPIKey});await settings.save(request);if(request.rate!==undefined)await setRate(request.rate);service.cancel({forget:true});await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
    if(request.action==='clear-key'){if(request.engine==='breeze-api')await breezeAPI.clearKey();else await settings.clearKey();service.cancel({forget:true});await cache.clear();notify();return {ok:true,...settings.public(),...summary()};}
    if(request.action==='clear-cache'){service.cancel({forget:true});await cache.clear();notify();return {ok:true,...summary()};}
    if(request.action==='sample'){await sample();return {ok:true};}

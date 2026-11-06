@@ -66,5 +66,11 @@
   emit(left,right);
   return output.map(line=>line.text).join('\n');
  }
- const api={reflow};if(typeof module!=='undefined')module.exports=api;else root.WeReadOCRLayout=api;
+ function hasBody(text,{chapter}={}){
+  if(typeof text!=='string'||!text.trim())return false;
+  const normalize=value=>value.normalize('NFKC').replace(/\s/gu,''),value=normalize(text),title=typeof chapter==='string'?normalize(chapter):'';
+  if(/^第[零〇一二三四五六七八九十百千万两0-9]+[章节回卷部篇集]$/u.test(value))return false;
+  return !title||value!==title&&text.split('\n').filter(line=>line.trim()).some(line=>normalize(line)!==title);
+ }
+ const api={reflow,hasBody};if(typeof module!=='undefined')module.exports=api;else root.WeReadOCRLayout=api;
 })(globalThis);
