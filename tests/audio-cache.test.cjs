@@ -55,3 +55,12 @@ test('生成失败清理在途作业，下次用户重试可重新生成',async(
 test('不同引擎的同文音频缓存隔离，低内存分段保留原文且不超过120字符',()=>{
  const {cacheKey,splitAudioText}=require('../desktop/audio-cache.cjs');const identity={book:'book',text:'测试。',model:'same',voice:'same'};assert.notEqual(cacheKey({...identity,engine:'302'}),cacheKey({...identity,engine:'breeze'}));const source='长'.repeat(250)+'。下一句。';const parts=splitAudioText(source,120);assert.equal(parts.join(''),source);assert.ok(parts.every(s=>[...s].length<=120));
 });
+
+test('正文跳播优先提升待生成段，不中断当前生成且同一段不重复请求',async t=>{
+ const {cache}=await setup(t),order=[];let release,started;
+ const gate=new Promise(r=>release=r),ready=new Promise(r=>started=r);
+ const ids=['first','second','third'].map(text=>({...identity,text}));
+ const jobs=ids.map((id,n)=>cache.ensure(id,async()=>{order.push(id.text);if(n===0){started();await gate;}return Buffer.from('audio');}));
+ await ready;cache.prioritize(ids[2]);assert.equal(cache.ensure(ids[2],()=>{throw Error('duplicate');}),jobs[2]);release();await Promise.all(jobs);
+ assert.deepEqual(order,['first','third','second']);
+});
