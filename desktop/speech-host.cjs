@@ -7,7 +7,7 @@ const {allowedURL,isBookURL,bookIdentity}=require('./policy.cjs');const {ReaderL
 const {AgentSettings,LayoutAgent,input:layoutInput,localFormat}=require('./layout-agent.cjs');const {BreezeSpeech}=require('./breeze-speech.cjs');
 const {getVoice}=require('./breeze-voices.cjs');
 const SAMPLE='你好，这是微信读书朗读器的语音测试。后续页面会提前准备，音频在本机按段播放。';
-function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{}}){
+function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{},getPlaybackOptions=()=>({auto:true,prebuffer:true})}){
  const shellURL=pathToFileURL(path.join(__dirname,'shell.html')).href,settingsURL=pathToFileURL(path.join(__dirname,'settings.html')).href;
  const settings=new SpeechSettings({file:path.join(app.getPath('userData'),'speech-settings.json'),secure:safeStorage});
  const breeze=new BreezeSpeech({file:path.join(app.getPath('userData'),'breeze-runtime.json'),workerPath:app.isPackaged?path.join(process.resourcesPath,'breeze-worker.py'):path.join(__dirname,'breeze-worker.py'),status});
@@ -73,7 +73,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const diagnostic=metrics=>{try{fs.writeFileSync(path.join(app.getPath('userData'),'cache-diagnostics.json'),JSON.stringify(metrics),{mode:0o600});}catch{}};
  async function formatForReading(request){try{return await formatter.format(request);}catch(error){cancelled(request.signal);if(error.name==='AbortError')throw error;const text=localFormat(layoutInput(request.text,{chapter:request.chapter||''}));status('正文 Agent 未完成，本页已使用本地无损排版。');return {text,agent:false,fallback:true};}}
  const formattedReadAhead=async function*(request){for await(const next of readAhead(request)){const result=await formatForReading({text:next.text,chapter:next.chapter||'',url:next.url,signal:request.signal});yield {...next,rawText:next.text,text:result.text,agent:result.agent===true,fallback:result.fallback===true};}};
- const service=new SpeechSession({cache,settings,player,breezeVoice:()=>getVoice(breeze.voiceId),readAhead:formattedReadAhead,status,synthesize,diagnostic,onTimeline:value=>{if(!win.isDestroyed())win.webContents.send('reader:timeline',value);},onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('reader:cache-state',progress);try{const safe=Object.fromEntries(['current','last','knownPages','readyPages','waiting','blocked','generatedSegments','duplicateGenerations','windowHistory','recentPlaybacks','lastPlayback'].filter(k=>Object.hasOwn(progress,k)).map(k=>[k,progress[k]]));fs.writeFileSync(path.join(app.getPath('userData'),'cache-progress.json'),JSON.stringify(safe),{mode:0o600});}catch{}}});
+ const service=new SpeechSession({cache,settings,player,breezeVoice:()=>getVoice(breeze.voiceId),readAhead:formattedReadAhead,status,synthesize,diagnostic,onTimeline:value=>{if(!win.isDestroyed())win.webContents.send('reader:timeline',value);},onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('reader:cache-state',progress);try{const safe=Object.fromEntries(['readySegments','totalSegments','current','last','knownPages','readyPages','waiting','blocked','generatedSegments','duplicateGenerations','windowHistory','recentPlaybacks','lastPlayback'].filter(k=>Object.hasOwn(progress,k)).map(k=>[k,progress[k]]));fs.writeFileSync(path.join(app.getPath('userData'),'cache-progress.json'),JSON.stringify(safe),{mode:0o600});}catch{}}});
  const summary=()=>({rate:getRate(),breeze:breeze.info(),cacheBytes:[...cache.entries.values()].reduce((sum,item)=>sum+item.bytes,0)});
  async function sample(){
   if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,engine:config.engine,model:config.model,voice:config.voice};
@@ -122,7 +122,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   if(!trustedReader(event,request))return {ok:false,error:'当前页面不能使用朗读服务。'};
   try{
    switch(request.action){
-    case 'status':return {ok:true,...settings.public(),breezeVoice:breeze.voicePublic(),rate:getRate(),continuation:service.continuationFor(request.url)};
+    case 'status':return {ok:true,...settings.public(),breezeVoice:breeze.voicePublic(),rate:getRate(),...getPlaybackOptions(),continuation:service.continuationFor(request.url)};
     case 'prepare-turn':service.authorizeNavigation(request);return {ok:true};
     case 'cached-page':return {ok:true,...service.cachedPage(request)};
     case 'peek-next':return {ok:true,...service.peekNext(request)};

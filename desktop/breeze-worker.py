@@ -11,12 +11,25 @@ import time
 import wave
 
 
+class ReferenceModel:
+    def __init__(self, model, reference):
+        self.model = model
+        self.reference = reference
+
+    def __getattr__(self, name):
+        return getattr(self.model, name)
+
+    def generate(self, **kwargs):
+        return self.model.generate(**kwargs, ref_audio=self.reference['audio'],
+                                   ref_text=self.reference['text'])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--runtime', required=True)
     parser.add_argument('--output', required=True)
     options = parser.parse_args()
-    request = json.loads(sys.stdin.buffer.readline(4097))
+    request = json.loads(sys.stdin.buffer.readline(16385))
     text = request.get('text')
     if not isinstance(text, str) or not text.strip() or len(text) > 120:
         raise ValueError('invalid text')
@@ -26,6 +39,21 @@ def main():
         raise ValueError('invalid voice instruction')
     if type(seed) is not int or not 0 <= seed <= 2147483647:
         raise ValueError('invalid voice seed')
+    reference = request.get('reference')
+    if reference is not None:
+        if not isinstance(reference, dict) or set(reference) != {'audio', 'text'}:
+            raise ValueError('invalid reference')
+        audio, transcript = reference['audio'], reference['text']
+        if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 120:
+            raise ValueError('invalid reference text')
+        if not isinstance(audio, str) or len(audio) > 4096:
+            raise ValueError('invalid reference path')
+        audio_path = pathlib.Path(audio)
+        if not audio_path.is_absolute() or audio_path.is_symlink() or not audio_path.is_file() or audio_path.stat().st_size > 8 * 1024**2:
+            raise ValueError('invalid reference file')
+        with wave.open(str(audio_path), 'rb') as ref:
+            if ref.getnchannels() != 1 or ref.getsampwidth() != 2 or ref.getframerate() != 24000 or not 0 < ref.getnframes() <= 30 * 24000:
+                raise ValueError('invalid reference audio')
     runtime = pathlib.Path(options.runtime)
     destination = pathlib.Path(options.output)
     temporary = destination.with_suffix('.part')
@@ -62,7 +90,8 @@ def main():
                 wav.setnchannels(1)
                 wav.setsampwidth(2)
                 wav.setframerate(rate)
-                for pcm, count, final in fast.pcm_chunks(model, args):
+                voice_model = ReferenceModel(model, reference) if reference else model
+                for pcm, count, final in fast.pcm_chunks(voice_model, args):
                     samples += len(pcm)
                     frames += count
                     if samples * 2 > 8 * 1024**2 - 44:
