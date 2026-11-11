@@ -61,9 +61,10 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
     const lines=await recognizePNG(binary,png);cancelled(signal);
     if(worker.isDestroyed()||worker.webContents.getURL()!==url)throw new Error('后台页面已变化。');
     const hash=createHash('sha256').update(png).digest('hex'),check=await worker.webContents.capturePage(rect,{stayHidden:true,stayAwake:true});
-    if(createHash('sha256').update(check.toPNG()).digest('hex')!==hash)return {...result,status:'loading'};
+    if(createHash('sha256').update(check.toPNG()).digest('hex')!==hash)return {...result,status:'loading',navigation:{...result.navigation,ocrLines:lines.length,frameChanged:true}};
     const text=reflow(lines,{chapter:result.chapter});
     if(hasBody(text,{chapter:result.chapter}))return {...result,status:'ready',text,hash};
+    return {...result,navigation:{...result.navigation,ocrLines:lines.length,ocrCharacters:text.length,titleOnly:true}};
    }
    return result;
   },

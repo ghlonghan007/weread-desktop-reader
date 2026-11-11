@@ -24,7 +24,7 @@ function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise
      }
      await delay(signal);
     }
-    const error=new Error('未识别到稳定的新书页，请手动翻页。');error.diagnostics={sameText:Boolean(old&&samePageText(latest?.text||'',old)),imageChanged:Boolean(oldHash&&latest?.hash&&oldHash!==latest.hash),nextFound:latest?.nextFound===true,characters:latest?.text?.length||0};for(const key of ['scrollY','scrollHeight','viewportHeight','nextTop','nextHeight','rootTop','rootHeight','pointerBlocked','nextChapter','nextAnchor','canvasCount','rootScrollTop']){const value=latest?.navigation?.[key];if(typeof value==='boolean'||(typeof value==='number'&&Number.isFinite(value)))error.diagnostics[key]=value;}throw error;
+    const error=new Error('未识别到稳定的新书页，请手动翻页。');error.diagnostics={sameText:Boolean(old&&samePageText(latest?.text||'',old)),imageChanged:Boolean(oldHash&&latest?.hash&&oldHash!==latest.hash),nextFound:latest?.nextFound===true,characters:latest?.text?.length||0};for(const key of ['ocrLines','ocrCharacters','frameChanged','titleOnly','scrollY','scrollHeight','viewportHeight','nextTop','nextHeight','rootTop','rootHeight','pointerBlocked','nextChapter','nextAnchor','canvasCount','rootScrollTop']){const value=latest?.navigation?.[key];if(typeof value==='boolean'||(typeof value==='number'&&Number.isFinite(value)))error.diagnostics[key]=value;}throw error;
    }
    let current=await stable();
    for(let seek=0;!samePageText(current.text,text)&&seek<32&&current.nextFound;seek++){await step();current=await stable(current.text,current.hash);}
