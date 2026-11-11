@@ -17,7 +17,7 @@
     try{const result=await api.seekAudio({id,index:cue.index});if(page?.id===id&&result?.ok===false)$('lyrics-note').textContent=result.error||'跳播未完成';}catch{if(page?.id===id)$('lyrics-note').textContent='跳播未完成，请重试';}
    };lines.append(row);return row;});}
   rows.forEach((row,index)=>{row.disabled=!value.canSelect;row.classList.toggle('pending',!value.cues[index].ready);row.title=value.cues[index].ready?'点击从这里播放':'点击优先生成并播放';});
-  $('lyrics-note').textContent=`第 ${value.page} 页 · 按音频段落同步 · 点击文字跳播`;
+  $('lyrics-note').textContent=value.canSelect&&!value.cues[value.index]?.ready?`正在准备第 ${value.index+1} 段音频 · 可先浏览正文`:`第 ${value.page} 页 · ${value.paused?'已暂停 · ':''}按音频段落同步 · 点击文字跳播`;
   highlight(value.index);
  });
  api.onTimeline(value=>{if(value&&value.id===page?.id)highlight(value.index);});
