@@ -21,5 +21,5 @@
   highlight(value.index);
  });
  api.onTimeline(value=>{if(value&&value.id===page?.id)highlight(value.index);});
- api.onContext(value=>{if(value?.bookTitle)$('lyrics-title').textContent=value.bookTitle;if(value?.mode&&value.mode!=='reader'){page=null;rows=[];current=-1;lines.replaceChildren();}});
+ api.onContext(value=>{if(typeof value?.listening==='boolean')$('lyrics-stage').hidden=!value.listening;if(value?.bookTitle)$('lyrics-title').textContent=value.bookTitle;if(value?.mode&&value.mode!=='reader'){page=null;rows=[];current=-1;lines.replaceChildren();}});
 })();
