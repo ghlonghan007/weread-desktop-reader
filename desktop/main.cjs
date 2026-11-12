@@ -74,7 +74,7 @@ ipcMain.handle('reader:open-preview',async event=>{
  if(!current?.ready||!current.text)return {ok:false,error:'请先朗读或整理当前页正文。'};
  if(previewWindow&&!previewWindow.isDestroyed()){previewWindow.show();previewWindow.focus();return {ok:true};}
  previewSnapshot={url:current.url,text:current.text};
- previewWindow=new BrowserWindow({parent:win,width:680,height:620,minWidth:500,minHeight:420,title:'本页文字预览',backgroundColor:'#f5f2ec',webPreferences:{preload:path.join(__dirname,'preview-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+ previewWindow=new BrowserWindow({parent:win,width:680,height:620,minWidth:500,minHeight:420,title:'本页文字预览',backgroundColor:'#100E0C',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset'}:{}),webPreferences:{preload:path.join(__dirname,'preview-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
  const owned=previewWindow;owned.webContents.on('will-navigate',event=>event.preventDefault());owned.webContents.setWindowOpenHandler(()=>({action:'deny'}));owned.on('closed',()=>{if(previewWindow===owned){previewWindow=null;previewSnapshot=null;}});
  await owned.loadFile(path.join(__dirname,'preview.html'));if(previewSnapshot&&!owned.isDestroyed())owned.webContents.send('reader:preview-text',{text:previewSnapshot.text});return {ok:true};
 });
@@ -83,7 +83,7 @@ async function createWindow(){
  ses.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
  ses.setPermissionCheckHandler(()=>false);
  ses.on('will-download',event=>event.preventDefault());
- win=new BrowserWindow({width:1240,height:860,minWidth:980,minHeight:650,title:'微信读书朗读器',backgroundColor:'#f5f2ec',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset'}:{}),
+ win=new BrowserWindow({width:1240,height:860,minWidth:980,minHeight:650,title:'微信读书朗读器',backgroundColor:'#100E0C',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset'}:{}),
   webPreferences:{preload:path.join(__dirname,'shell-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,autoplayPolicy:'no-user-gesture-required'}});
  view=new WebContentsView({webPreferences:{session:ses,preload:path.join(__dirname,'reader-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:false}});
  view.webContents.setZoomMode('isolated');view.webContents.setZoomFactor(library.zoom);
@@ -101,7 +101,7 @@ async function createWindow(){
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  const ownedView=view;
  uiHost=installReaderUI({ipcMain,win,view,getContext:context,onRate:rate=>changeRate(rate,false),onOption:async(option,value)=>{await library.setOption(option,value);broadcast();},onStart:async()=>{if(library.auto!==true)await library.setOption('auto',true);if(library.prebuffer!==false)await library.setOption('prebuffer',false);await pageLock.prepare();},onPanel:state=>{pageLock.update(state);broadcast();if(!state)rateAppliedURL='';if(previewSnapshot&&(!state?.ready||state.url!==previewSnapshot.url||state.text!==previewSnapshot.text))closePreview();if(state&&rateAppliedURL!==state.url){rateAppliedURL=state.url;uiHost.send({action:'rate',value:library.rate});}}});const ownedUI=uiHost;
- speechHost=installSpeechHost({app,win,view,readerSession:ses,status,getRate:()=>library.rate,setRate:changeRate,getPlaybackOptions:()=>({auto:library.auto,prebuffer:library.prebuffer})});const ownedSpeech=speechHost;
+ speechHost=installSpeechHost({app,win,view,readerSession:ses,status,getRate:()=>library.rate,setRate:changeRate,getPlaybackOptions:()=>({auto:library.auto,prebuffer:library.prebuffer}),onOpenCachedBook:async url=>{await load(url);}});const ownedSpeech=speechHost;
  zoomHost=installReaderZoom({ipcMain,win,view,library,getContext:context,beforeZoom:()=>{speechHost?.stop();closePreview();uiHost?.clear();uiHost?.send({action:'invalidate'});},afterZoom:value=>{broadcast();status(`正文缩放 ${Math.round(value*100)}% · 点击朗读重新识别当前页。`);}});const ownedZoom=zoomHost;
  view.webContents.on('did-navigate',(_event,url)=>{mode=isBookURL(url)?'reader':'official';uiHost.clear();layout();broadcast();});
  view.webContents.on('did-navigate-in-page',(_event,url,isMain)=>{if(isMain){mode=isBookURL(url)?'reader':'official';layout();broadcast();void rememberBook();}});
@@ -121,7 +121,7 @@ async function createWindow(){
 app.whenReady().then(()=>{
  Menu.setApplicationMenu(Menu.buildFromTemplate([
   ...(process.platform==='darwin'?[{role:'appMenu'}]:[]),{role:'editMenu'},
-  {label:'阅读',submenu:[{label:'最近打开的书',click:()=>showHome()},{label:'官方书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'语音设置',click:()=>speechHost?.openSettings()},{label:'正文 Agent 设置',click:()=>speechHost?.openSettings('layout')},{label:'缩小正文',accelerator:'CmdOrCtrl+-',click:()=>{if(win?.isFocused())void zoomHost?.set('out').catch(error=>status(error.message));}},{label:'放大正文',accelerator:'CmdOrCtrl+=',click:()=>{if(win?.isFocused())void zoomHost?.set('in').catch(error=>status(error.message));}},{label:'正文恢复 100%',accelerator:'CmdOrCtrl+0',click:()=>{if(win?.isFocused())void zoomHost?.set('reset').catch(error=>status(error.message));}},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>{if(!pageLock?.locked)view?.webContents.reload();}}]},
+  {label:'阅读',submenu:[{label:'最近打开的书',click:()=>showHome()},{label:'官方书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'预缓存 · 下载器',accelerator:'CmdOrCtrl+Shift+D',click:()=>speechHost?.openPrecache()},{label:'语音设置',click:()=>speechHost?.openSettings()},{label:'正文 Agent 设置',click:()=>speechHost?.openSettings('layout')},{label:'缩小正文',accelerator:'CmdOrCtrl+-',click:()=>{if(win?.isFocused())void zoomHost?.set('out').catch(error=>status(error.message));}},{label:'放大正文',accelerator:'CmdOrCtrl+=',click:()=>{if(win?.isFocused())void zoomHost?.set('in').catch(error=>status(error.message));}},{label:'正文恢复 100%',accelerator:'CmdOrCtrl+0',click:()=>{if(win?.isFocused())void zoomHost?.set('reset').catch(error=>status(error.message));}},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>{if(!pageLock?.locked)view?.webContents.reload();}}]},
   {role:'windowMenu'}
  ]));
  return createWindow();

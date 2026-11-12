@@ -15,11 +15,14 @@ class RollingWindow{
  missing(existing){const known=new Set(existing);return Array.from({length:Math.max(0,this.last-this.page)},(_,i)=>this.page+i+1).filter(n=>!known.has(n));}
 }
 class AudioCache{
- constructor({dir,maxBytes=256*1024*1024}){this.dir=dir;this.maxBytes=maxBytes;this.entries=new Map();this.jobs=new Map();this.queue=[];this.tail=Promise.resolve();this.epoch=0;this.controller=new AbortController();}
- async has(identity){return this.entries.has(cacheKey(identity));}
- async read(identity){const file=this.entries.get(cacheKey(identity))?.file;if(!file)throw new Error('音频尚未准备好。');return fs.readFile(file);}
+ constructor({dir,maxBytes=256*1024*1024,persistentStore=null}){this.dir=dir;this.maxBytes=maxBytes;this.persistentStore=persistentStore;this.entries=new Map();this.jobs=new Map();this.queue=[];this.tail=Promise.resolve();this.epoch=0;this.controller=new AbortController();}
+ async has(identity){return this.entries.has(cacheKey(identity))||Boolean(this.persistentStore?.hasAudio(identity));}
+ async read(identity){const key=cacheKey(identity),entry=this.entries.get(key);if(entry?.file)return fs.readFile(entry.file);const fromStore=await this.persistentStore?.readAudio(identity);if(fromStore)return fromStore;throw new Error('音频尚未准备好。');}
  ensure(identity,generate){
-  const key=cacheKey(identity),entry=this.entries.get(key);if(entry)return Promise.resolve(entry.file);if(this.jobs.has(key))return this.jobs.get(key);
+  const key=cacheKey(identity),entry=this.entries.get(key);if(entry)return Promise.resolve(entry.file);
+  const persisted=this.persistentStore?.getAudioMeta(identity);
+  if(persisted){this.entries.set(key,{file:persisted.file,bytes:persisted.bytes,duration:persisted.duration,persisted:true});return Promise.resolve(persisted.file);}
+  if(this.jobs.has(key))return this.jobs.get(key);
   const epoch=this.epoch,signal=this.controller.signal;
   const run=async()=>{
    if(epoch!==this.epoch||signal.aborted)throw abortError();
@@ -42,7 +45,7 @@ class AudioCache{
   job.then(()=>{if(this.jobs.get(key)===job)this.jobs.delete(key);},()=>{if(this.jobs.get(key)===job)this.jobs.delete(key);});return job;
  }
  prioritize(identity){const key=cacheKey(identity),index=this.queue.findIndex(job=>job.key===key);if(index>0)this.queue.unshift(this.queue.splice(index,1)[0]);}
- async retain(keys){const keep=new Set(keys);for(const [key,entry] of this.entries)if(!keep.has(key)){this.entries.delete(key);await fs.rm(entry.file,{force:true});}}
+ async retain(keys){const keep=new Set(keys);for(const [key,entry] of this.entries)if(!keep.has(key)){this.entries.delete(key);if(!entry.persisted)await fs.rm(entry.file,{force:true});}}
  cancelPending(){this.epoch++;this.controller.abort();this.controller=new AbortController();this.jobs.clear();}
  async clear(){
   this.cancelPending();this.entries.clear();

@@ -89,3 +89,37 @@ test('无效Breeze预设在任何配置写入前拒绝，网页不能读取资�
 
 test('Breeze云端保存和连接走独立密钥，302配置保留且网页只见当前音色状态',async t=>{const requests=[],h=await setup(t,{netFetch:async(url,init)=>{requests.push({url,init});return new Response(JSON.stringify({voice_id:'voc_xeh3w54cqvnp',name:'连接测试音色'}),{headers:{'content-type':'application/json'}});}});h.host.openSettings();const settings=h.ipc.handlers.get('reader:speech-settings'),event=h.event(h.modal().webContents);await settings(event,{action:'save',engine:'302',model:'gemini-3.8-flash-tts',voice:'Kore',apiKey:'fixture302-only'});const saved=await settings(event,{action:'save',engine:'breeze-api',model:'gemini-3.8-flash-tts',voice:'Kore',apiKey:'',breezeAPIKey:'fixture-breeze-only',breezeAPIVoice:'voc_xeh3w54cqvnp'});assert.equal(saved.ok,true);assert.equal(saved.model,'gemini-3.8-flash-tts');assert.equal(saved.voice,'Kore');assert.equal(saved.breezeAPI.hasKey,true);assert.equal(JSON.stringify(saved).includes('fixture-breeze-only'),false);assert.equal((await settings(event,{action:'check-breeze-api'})).ok,true);assert.equal(requests[0].init.headers['xi-api-key'],'fixture-breeze-only');assert.equal(requests[0].init.headers.Authorization,undefined);const state=await h.ipc.handlers.get('reader:speech')(h.event(h.view.webContents),{action:'status',url:h.url});assert.equal(state.engine,'breeze-api');assert.equal(state.voice,'voc_xeh3w54cqvnp');assert.equal(state.model,'breeze-tts-2');assert.equal(JSON.stringify(state).includes('fixture-'),false);await settings(event,{action:'clear-key',engine:'breeze-api'});assert.equal((await settings(event,{action:'get'})).breezeAPI.hasKey,false);assert.equal((await settings(event,{action:'get'})).hasKey,true);});
 test('无效全局配置不得先覆盖独立Breeze API密钥',async t=>{const h=await setup(t);h.host.openSettings();const settings=h.ipc.handlers.get('reader:speech-settings');const result=await settings(h.event(h.modal().webContents),{action:'save',engine:'breeze-api',model:'bad/model',voice:'Kore',breezeAPIKey:'fixture-do-not-save',breezeAPIVoice:'voc_xeh3w54cqvnp'});assert.equal(result.ok,false);assert.equal(fs.existsSync(path.join(h.dir,'breeze-api-settings.json')),false);});
+test('Meoo云端独立加密保存Cookie、连接检查、试听与清理互不污染其他渠道',async t=>{
+ const audio=Buffer.from([0x49,0x44,0x33,4,0,0,0,0,0,0,0xff,0xfb,0x90,0]),requests=[];
+ const h=await setup(t,{netFetch:async(url,init={})=>{
+  requests.push({url,init});
+  if(url==='https://meoo.com/api/v1/ai-studio/assets/counts')return new Response(JSON.stringify({success:true,data:{all:2}}),{headers:{'content-type':'application/json'}});
+  if(url==='https://meoo.com/api/v1/ai-studio/capabilities')return new Response(JSON.stringify({success:true,data:{kinds:[{kind:'speech',models:[{id:'qwen-audio-3.0-tts-plus',label:'Qwen TTS 3.0 Plus',inputProfiles:{'audio-speech':{params:[{key:'voice',options:[{value:'female-warm',label:'温暖女声'}]}]}}}]}]}}),{headers:{'content-type':'application/json'}});
+  if(url==='https://meoo.com/api/v1/ai-studio/tasks'&&init.method==='POST')return new Response(JSON.stringify({success:true,data:{id:'501',status:'succeeded',resultUrls:['https://g.cdn.meoo.host/no-project/ai-audio/speech-501.mp3']}}),{headers:{'content-type':'application/json'}});
+  if(url==='https://g.cdn.meoo.host/no-project/ai-audio/speech-501.mp3')return new Response(audio,{headers:{'content-type':'audio/mpeg'}});
+  throw new Error('unexpected '+url);
+ }});
+ h.win.webContents.send=(channel,command)=>{if(channel==='reader:audio'&&command.type==='play')queueMicrotask(()=>h.ipc.emit('reader:audio-complete',h.event(h.win.webContents),{id:command.id,ok:true}));};
+ h.host.openSettings();const settings=h.ipc.handlers.get('reader:speech-settings'),event=h.event(h.modal().webContents);
+ await settings(event,{action:'save',engine:'302',model:'gemini-3.8-flash-tts',voice:'Kore',apiKey:'fixture302-only'});
+ const saved=await settings(event,{action:'save',engine:'meoo',model:'gemini-3.8-flash-tts',voice:'Kore',apiKey:'',meooCookie:'sid=fixture-meoo-only',meooModel:'qwen-audio-3.0-tts-plus',meooVoice:'female-warm'});
+ assert.equal(saved.ok,true);
+ assert.equal(saved.meoo.hasKey,true);
+ assert.equal(JSON.stringify(saved).includes('fixture-meoo-only'),false);
+ assert.equal((await settings(event,{action:'check-meoo'})).ok,true);
+ assert.equal((await settings(event,{action:'sample'})).ok,true);
+ assert.equal(requests.at(-1).init.headers?.Cookie,undefined);
+ const state=await h.ipc.handlers.get('reader:speech')(h.event(h.view.webContents),{action:'status',url:h.url});
+ assert.equal(state.engine,'meoo');
+ assert.equal(state.model,'qwen-audio-3.0-tts-plus');
+ assert.equal(state.voice,'female-warm');
+ assert.equal(state.voiceName,'温暖女声');
+ assert.equal(Object.hasOwn(state,'models'),false);
+ assert.equal(JSON.stringify(state).includes('fixture-'),false);
+ const badSave=await settings(event,{action:'save',engine:'meoo',model:'bad/model',voice:'Kore',meooCookie:'sid=should-not-overwrite',meooModel:'qwen-audio-3.0-tts-plus',meooVoice:'female-warm'});
+ assert.equal(badSave.ok,false);
+ await settings(event,{action:'clear-key',engine:'meoo'});
+ const afterClear=await settings(event,{action:'get'});
+ assert.equal(afterClear.meoo.hasKey,false);
+ assert.equal(afterClear.hasKey,true);
+});

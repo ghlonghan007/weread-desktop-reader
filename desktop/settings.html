@@ -1,5 +1,199 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>朗读设置</title><link rel="stylesheet" href="settings.css"></head><body><header class="settings-titlebar">朗读设置</header><main><nav class="settings-tabs" aria-label="设置分类"><button id="tab-speech" type="button" class="selected" aria-pressed="true">朗读声音</button><button id="tab-agent" type="button" aria-pressed="false">正文 Agent</button></nav><section id="speech-pane"><form id="settings"><h1 class="section-label">朗读渠道</h1><section id="breeze-card" class="channel"><label class="channel-head"><input type="radio" id="engine-breeze" name="engine-choice" value="breeze"><span class="channel-icon"><img src="icons/cpu.svg" alt=""></span><span class="channel-copy"><strong>本地 Breeze</strong><span class="badge current-badge">当前选择</span><span class="channel-desc">离线 4bit · 每段生成后卸载 · 无需语音 API Key</span></span></label><div id="breeze-options" class="channel-options" hidden><label class="field"><span>本地资源目录</span><input id="breeze-root" autocomplete="off" spellcheck="false" placeholder="选择已有 Breeze 环境和模型所在的资源目录" maxlength="4096"></label><label class="field"><span id="breeze-voice-label">声音预设</span><select id="breeze-voice" aria-label="Breeze 声音预设"></select></label><p id="breeze-voice-description" class="billing-note"></p><p class="billing-note">每款声音按需建立一份固定参考，后续各段复用同一参考音色；首次生成需额外等待，效果以连续试听为准。切换后保存或试听，旧音频缓存会清理。</p><p id="breeze-state" class="key-state">尚未配置本地资源。</p><button id="check-breeze" type="button">检查本地资源</button><p class="billing-note">仅支持 Apple 芯片 Mac。模型按段加载、生成和释放，首次需要等待，内存峰值约数 GB。语音留在本机；正文 Agent 仍按其独立设置处理。</p></div></section>
-<section id="breeze-api-card" class="channel"><label class="channel-head"><input type="radio" id="engine-breeze-api" name="engine-choice" value="breeze-api"><span class="channel-icon"><img src="icons/cloud.svg" alt=""></span><span class="channel-copy"><strong>Breeze 云端 API</strong><span class="badge current-badge">当前选择</span><span class="channel-desc">官方 Developer API · 固定 voice_id · 本机不加载模型</span></span></label><div id="breeze-api-options" class="channel-options" hidden><label class="field"><span>独立 API Key</span><span class="key-input"><input id="breeze-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="输入新密钥；留空保留已保存密钥"></span></label><p id="breeze-api-key-state" class="key-state"></p><label class="field"><span>音色 voice_id</span><input id="breeze-api-voice" maxlength="124" spellcheck="false" placeholder="voc_xeh3w54cqvnp"></label><p class="billing-note">模型 breeze-tts-2 · MP3。待朗读正文会发往 Breeze 官方接口 api.breeze.blue，并按账户额度计费；与302和正文Agent密钥独立。</p><button id="check-breeze-api" type="button">检查连接与音色</button></div></section>
-<section id="cloud-card" class="channel"><label class="channel-head"><input type="radio" id="engine-cloud" name="engine-choice" value="302"><span class="channel-icon"><img src="icons/cloud.svg" alt=""></span><span class="channel-copy"><strong>302 云端</strong><span class="badge current-badge">当前选择</span><span class="channel-desc">云端高品质合成 · 按用量扣费</span></span></label><div id="cloud-options" class="channel-options"><label class="field"><span>密钥 API Key</span><span class="key-input"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="输入新密钥；留空保留已保存密钥"><button id="show-key" type="button" aria-label="显示新输入的密钥"><img src="icons/eye.svg" alt=""></button></span></label><p id="key-state" class="key-state">正在读取设置…</p><label class="field"><span>模型</span><select id="preset"><option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option><option value="doubao">豆包中文语音</option><option value="custom">自定义模型</option></select></label><label class="field"><span>音色 ID</span><input id="voice" maxlength="150" spellcheck="false"></label><label id="custom-model" class="field" hidden><span>模型 ID</span><input id="model" maxlength="150" spellcheck="false"></label><p class="billing-note">待朗读文字会发往 302 及对应供应商，费用从 302 账户按用量扣除。</p></div></section>
-<section id="system-card" class="channel"><label class="channel-head"><input type="radio" id="engine-system" name="engine-choice" value="system"><span class="channel-icon"><img src="icons/volume-2.svg" alt=""></span><span class="channel-copy"><strong>系统语音</strong><span class="badge current-badge">当前选择</span><span class="channel-desc">使用 macOS 系统声音 · 中文声音可在阅读控制条选择</span></span></label></section><input id="engine" type="hidden" value="system">
-<h2 class="section-label playback-label">播放与数据</h2><section class="playback-card"><label class="rate-row"><span>语速</span><small>0.5×</small><input id="rate" type="range" min="0.5" max="2" step="0.1" value="1"><small>2.0×</small><output id="rate-value">1.0×</output></label><div class="settings-actions"><button id="save" type="submit" class="primary">保存并应用</button><button id="sample" type="button"><img src="icons/play.svg" alt="">试听</button><span class="switch-note">切换渠道会停止当前朗读</span><span class="data-actions"><button id="clear-cache" type="button" title="清理本次会话的音频缓存"><img src="icons/eraser.svg" alt="">清空缓存 <small id="cache-size"></small></button><button id="clear-key" type="button" class="danger"><img src="icons/trash-2.svg" alt="">删除密钥</button></span></div></section></form><p id="status" role="status" aria-live="polite">密钥在本机加密保存，微信读书网页无法读取。</p></section><section id="agent-pane" hidden><form id="agent-form"><h2 class="section-label">正文自动排版</h2><section class="agent-card"><label class="agent-toggle"><input id="agent-enabled" type="checkbox">启用正文 Agent</label><p class="agent-description">点击朗读后自动识别、整理和播放，无需人工核对。未启用时使用本地自动排版。</p><label class="agent-field"><span>Base URL</span><input id="agent-base" type="url" autocomplete="off" spellcheck="false" placeholder="https://your-service.example/v1" maxlength="2048"></label><label class="agent-field"><span>模型名称</span><input id="agent-model" autocomplete="off" spellcheck="false" placeholder="填写服务提供商的文字模型 ID" maxlength="150"></label><label class="agent-field"><span>独立 API Key</span><input id="agent-key" type="password" autocomplete="off" spellcheck="false" placeholder="输入新密钥；留空保留原密钥。本地免密服务可不填。"></label><p id="agent-key-state" class="agent-description"></p><p class="agent-description">支持 OpenAI 兼容 Chat Completions。程序追加 /chat/completions，也可填完整接口地址。本机服务支持 HTTP 回环地址。</p><p class="agent-privacy">启用后正文会发往上述服务及其模型供应商，并可能产生额外文本模型费用。此密钥与 302 朗读密钥独立，更换服务地址须重新填写或先清除旧密钥。</p><div class="agent-actions"><button id="save-agent" type="submit" class="primary">保存 Agent 设置</button><button id="test-agent" type="button">测试排版</button><button id="clear-agent-key" type="button">清除 Agent 密钥</button></div><textarea id="agent-result" readonly aria-label="排版测试结果" hidden></textarea></section></form><p id="agent-status" role="status" aria-live="polite">仅自动整理断行和段落，所有正文从识别原文重建。</p></section></main><script src="settings.js"></script></body></html>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>语音设置</title><link rel="stylesheet" href="settings.css"></head><body>
+<header class="settings-titlebar">
+ <div class="title-spacer"></div>
+ <strong class="win-title">语音设置</strong>
+ <div class="title-right">
+  <nav class="settings-tabs" aria-label="设置分类">
+   <button id="tab-speech" type="button" class="selected" aria-pressed="true">朗读声音</button>
+   <button id="tab-agent" type="button" aria-pressed="false">正文 Agent</button>
+  </nav>
+  <span class="title-tag">TTS-01</span>
+ </div>
+</header>
+
+<main>
+ <section id="speech-pane">
+  <form id="settings" class="tts-console">
+   <div class="channels-col">
+    <div class="section-head">
+     <span class="section-label">朗读渠道</span>
+     <span class="section-count">5 CHANNELS</span>
+    </div>
+
+    <section id="breeze-card" class="channel">
+     <label class="channel-head">
+      <input type="radio" id="engine-breeze" name="engine-choice" value="breeze" class="sr-radio">
+      <div class="title-stack">
+       <strong class="channel-name">本地 Breeze</strong>
+       <span class="channel-desc">设备端运行 · 免费 · 完全私密</span>
+      </div>
+      <span class="badge current-badge">当前使用</span>
+      <span class="badge idle-badge">可用</span>
+     </label>
+     <div id="breeze-options" class="channel-options" hidden>
+      <label class="field"><span>资源目录</span><input id="breeze-root" autocomplete="off" spellcheck="false" placeholder="选择已有 Breeze 环境和模型所在的资源目录" maxlength="4096"></label>
+      <label class="field"><span id="breeze-voice-label">声音预设</span><select id="breeze-voice" aria-label="Breeze 声音预设"></select></label>
+      <p id="breeze-voice-description" class="billing-note"></p>
+      <div class="card-inline-actions">
+       <button id="check-breeze" type="button" class="mini-btn">检查本地资源</button>
+      </div>
+     </div>
+     <div class="status-row">
+      <span id="breeze-lamp" class="status-lamp"></span>
+      <span id="breeze-state" class="key-state">未加载</span>
+     </div>
+     <p class="model-note">首次播放将加载约 4 GB 模型，每款声音建立一份固定参考声纹；切换至其他渠道后自动卸载并释放内存。</p>
+    </section>
+
+    <section id="cloud-card" class="channel">
+     <label class="channel-head">
+      <input type="radio" id="engine-cloud" name="engine-choice" value="302" class="sr-radio">
+      <div class="title-stack">
+       <strong class="channel-name">302 云端</strong>
+       <span class="channel-desc">云端朗读 · 按用量扣费</span>
+      </div>
+      <span class="badge current-badge">当前使用</span>
+      <span class="badge idle-badge">可用</span>
+     </label>
+     <div id="cloud-options" class="channel-options">
+      <label class="field"><span>密钥</span><span class="key-input"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-••••••••••••••••（留空保留已保存密钥）"><button id="show-key" type="button" aria-label="显示新输入的密钥"><img src="icons/eye.svg" alt=""></button></span></label>
+      <label class="field"><span>模型</span><select id="preset"><option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option><option value="doubao">豆包中文语音</option><option value="custom">自定义模型</option></select></label>
+      <label id="custom-model" class="field" hidden><span>模型 ID</span><input id="model" maxlength="150" spellcheck="false"></label>
+      <label class="field"><span>音色 ID</span><input id="voice" maxlength="150" spellcheck="false"></label>
+     </div>
+     <div class="status-row">
+      <span id="cloud-lamp" class="status-lamp"></span>
+      <span id="key-state" class="key-state">正在读取设置…</span>
+     </div>
+    </section>
+
+    <section id="breeze-api-card" class="channel">
+     <label class="channel-head">
+      <input type="radio" id="engine-breeze-api" name="engine-choice" value="breeze-api" class="sr-radio">
+      <div class="title-stack">
+       <strong class="channel-name">Breeze 云端 API</strong>
+       <span class="channel-desc">官方 Developer API · 固定 voice_id · 本机不加载模型</span>
+      </div>
+      <span class="badge current-badge">当前使用</span>
+      <span class="badge idle-badge">可用</span>
+     </label>
+     <div id="breeze-api-options" class="channel-options" hidden>
+      <label class="field"><span>密钥</span><span class="key-input"><input id="breeze-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="输入新密钥；留空保留已保存密钥"></span></label>
+      <label class="field"><span>音色 ID</span><input id="breeze-api-voice" maxlength="124" spellcheck="false" placeholder="voc_xeh3w54cqvnp"></label>
+      <div class="card-inline-actions">
+       <button id="check-breeze-api" type="button" class="mini-btn">检查连接与音色</button>
+      </div>
+     </div>
+     <div class="status-row">
+      <span id="breeze-api-lamp" class="status-lamp"></span>
+      <span id="breeze-api-key-state" class="key-state">尚未配置 Breeze 云端 API Key。</span>
+     </div>
+    </section>
+
+    <section id="meoo-card" class="channel">
+     <label class="channel-head">
+      <input type="radio" id="engine-meoo" name="engine-choice" value="meoo" class="sr-radio">
+      <div class="title-stack">
+       <strong class="channel-name">Meoo 云端</strong>
+       <span class="channel-desc">AI Studio 语音合成 · Qwen TTS 3.0 · 独立 Cookie 鉴权</span>
+      </div>
+      <span class="badge current-badge">当前使用</span>
+      <span class="badge idle-badge">可用</span>
+     </label>
+     <div id="meoo-options" class="channel-options" hidden>
+      <label class="field"><span>Cookie</span><span class="key-input"><input id="meoo-cookie" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 Cookie 或完整 curl 命令；留空保留已保存项"><button id="show-meoo-cookie" type="button" aria-label="显示新输入的 Cookie"><img src="icons/eye.svg" alt=""></button></span></label>
+      <label class="field"><span>模型</span><select id="meoo-model" aria-label="Meoo 语音模型"><option value="qwen-audio-3.0-tts-plus">Qwen TTS 3.0 Plus</option><option value="qwen-audio-3.0-tts-flash">Qwen TTS 3.0 Flash</option></select></label>
+      <label class="field"><span>音色</span><select id="meoo-voice" aria-label="Meoo 音色"></select></label>
+      <p id="meoo-voice-description" class="billing-note"></p>
+      <div class="card-inline-actions">
+       <button id="check-meoo" type="button" class="mini-btn">检查登录与音色</button>
+      </div>
+     </div>
+     <div class="status-row">
+      <span id="meoo-lamp" class="status-lamp"></span>
+      <span id="meoo-key-state" class="key-state">尚未配置 Meoo Cookie</span>
+     </div>
+    </section>
+
+    <section id="system-card" class="channel">
+     <label class="channel-head">
+      <input type="radio" id="engine-system" name="engine-choice" value="system" class="sr-radio">
+      <div class="title-stack">
+       <strong class="channel-name">系统语音</strong>
+       <span class="channel-desc">使用 macOS 自带声音 · 离线可用</span>
+      </div>
+      <span class="badge current-badge">当前使用</span>
+      <span class="badge idle-badge">可用</span>
+     </label>
+     <p class="model-note">中文声音可在阅读播放台切换 · 朗读语速跟随右侧全局控制</p>
+    </section>
+
+    <input id="engine" type="hidden" value="system">
+   </div>
+
+   <aside class="global-controls">
+    <div class="section-label">全局控制</div>
+    <button id="sample" type="button" class="amber-btn"><img src="icons/play.svg" alt=""><span>试听</span></button>
+    <button id="save" type="submit" class="outline-amber-btn">保存并应用</button>
+
+    <div class="speed-block">
+     <div class="speed-head"><span>语速</span><output id="rate-value">1.0×</output></div>
+     <input id="rate" type="range" min="0.5" max="2" step="0.1" value="1" aria-label="全局语速">
+     <div class="speed-ticks"><span>0.5×</span><span class="mid">1.0×</span><span>2.0×</span></div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="action-row">
+     <div class="action-copy">
+      <strong>缓存清理</strong>
+      <small id="cache-size">已缓存约 0 MB</small>
+     </div>
+     <button id="clear-cache" type="button" class="dark-btn">清空缓存</button>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="action-row">
+     <div class="action-copy">
+      <strong>删除密钥</strong>
+      <small>从本机移除已保存的 API 密钥</small>
+     </div>
+     <button id="clear-key" type="button" class="danger-btn">删除</button>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="info-box">
+     <img src="icons/info.svg" alt="">
+     <span>切换渠道会停止正在朗读的内容</span>
+    </div>
+    <p id="status" role="status" aria-live="polite">密钥在本机加密保存，微信读书网页无法读取。</p>
+   </aside>
+  </form>
+ </section>
+
+ <section id="agent-pane" hidden>
+  <form id="agent-form" class="agent-wrap">
+   <div class="section-head"><span class="section-label">正文自动排版</span><span class="section-count">LAYOUT AGENT</span></div>
+   <section class="agent-card">
+    <label class="agent-toggle"><input id="agent-enabled" type="checkbox"><span>启用正文 Agent</span></label>
+    <p class="agent-description">点击朗读后自动识别、整理和播放，无需人工核对。未启用时使用本地无损排版。</p>
+    <label class="agent-field"><span>Base URL</span><input id="agent-base" type="url" autocomplete="off" spellcheck="false" placeholder="https://your-service.example/v1" maxlength="2048"></label>
+    <label class="agent-field"><span>模型名称</span><input id="agent-model" autocomplete="off" spellcheck="false" placeholder="填写服务提供商的文字模型 ID" maxlength="150"></label>
+    <label class="agent-field"><span>独立 API Key</span><input id="agent-key" type="password" autocomplete="off" spellcheck="false" placeholder="输入新密钥；留空保留原密钥。本地免密服务可不填。"></label>
+    <p id="agent-key-state" class="agent-description"></p>
+    <p class="agent-privacy">启用后正文会发往上述服务及其模型供应商，并可能产生额外文本模型费用。此密钥与语音密钥相互独立。</p>
+    <div class="agent-actions">
+     <button id="save-agent" type="submit" class="amber-btn">保存 Agent 设置</button>
+     <button id="test-agent" type="button" class="dark-btn">测试排版</button>
+     <button id="clear-agent-key" type="button" class="danger-btn">清除 Agent 密钥</button>
+    </div>
+    <textarea id="agent-result" readonly aria-label="排版测试结果" hidden></textarea>
+   </section>
+  </form>
+  <p id="agent-status" role="status" aria-live="polite">仅自动整理断行和段落，所有正文从识别原文重建。</p>
+ </section>
+</main>
+<script src="settings.js"></script>
+</body></html>

@@ -2,7 +2,7 @@
 const fs=require('node:fs');const path=require('node:path');const {randomUUID}=require('node:crypto');
 const DEFAULTS=Object.freeze({engine:'system',model:'doubao',voice:'zh_male_beijingxiaoye_emo_v2_mars_bigtts'});
 function validateConfig(config){
- if(!config||!['system','302','breeze','breeze-api'].includes(config.engine)||!['model','voice'].every(k=>typeof config[k]==='string'&&/^[a-zA-Z0-9_.:-]{1,150}$/.test(config[k])))throw new Error('模型或音色设置无效。');
+ if(!config||!['system','302','breeze','breeze-api','meoo'].includes(config.engine)||!['model','voice'].every(k=>typeof config[k]==='string'&&/^[a-zA-Z0-9_.:-]{1,150}$/.test(config[k])))throw new Error('模型或音色设置无效。');
  return {engine:config.engine,model:config.model,voice:config.voice};
 }
 function aborted(signal){if(signal?.aborted)throw new DOMException('已取消','AbortError');}

@@ -67,18 +67,31 @@ async function requestPlan({config,key,lines,signal,fetchImpl}){
  let plan;try{plan=JSON.parse(choice.message.content.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/u,'$1'));}catch{throw new Error('Agent 未返回有效的排版计划。');}return {text:applyPlan(lines,plan),agent:true};
 }
 class LayoutAgent{
- constructor({settings,fetchImpl=fetch,maxEntries=24,maxBytes=2*1024*1024}){Object.assign(this,{settings,fetchImpl,maxEntries,maxBytes});this.cache=new Map();this.pending=new Map();this.tail=Promise.resolve();this.version=0;}
- format({text,chapter='',url='',signal}={}){
+ constructor({settings,fetchImpl=fetch,maxEntries=24,maxBytes=2*1024*1024}){Object.assign(this,{settings,fetchImpl,maxEntries,maxBytes});this.cache=new Map();this.pending=new Map();this.queue=[];this.running=false;this.version=0;}
+ #pump(){
+  if(this.running||!this.queue.length)return;
+  const idx=this.queue.findIndex(item=>item.priority==='high');
+  const next=this.queue.splice(idx>=0?idx:0,1)[0];
+  this.running=true;
+  Promise.resolve().then(next.run).then(next.resolve,next.reject).finally(()=>{this.running=false;this.#pump();});
+ }
+ #schedule(priority,run){
+  return new Promise((resolve,reject)=>{this.queue.push({priority:priority==='low'?'low':'high',run,resolve,reject});this.#pump();});
+ }
+ format({text,chapter='',url='',signal,priority='high'}={}){
   try{abort(signal);const lines=input(text,{chapter}),config=this.settings.public();if(!config.enabled)return Promise.resolve({text:localFormat(lines),agent:false});const target=endpoint(config.baseURL);if(!config.model)throw new Error('请先配置 Agent 模型。');
    const id=createHash('sha256').update(JSON.stringify([this.version,target,config.model,url,chapter,text])).digest('hex'),cached=this.cache.get(id);if(cached){this.cache.delete(id);this.cache.set(id,cached);return Promise.resolve({...cached});}
-   let job=this.pending.get(id);if(!job||job.controller.signal.aborted){const controller=new AbortController(),version=this.version;job={controller,consumers:new Set()};const owned=job;
-    const run=this.tail.then(()=>{abort(controller.signal);return requestPlan({config,key:this.settings.getKey(),lines,signal:controller.signal,fetchImpl:this.fetchImpl});});this.tail=run.catch(()=>{});this.pending.set(id,owned);
+   let job=this.pending.get(id);
+   if(job&&!job.controller.signal.aborted&&priority!=='low'){const qItem=this.queue.find(x=>x.job===job);if(qItem)qItem.priority='high';}
+   if(!job||job.controller.signal.aborted){const controller=new AbortController(),version=this.version;job={controller,consumers:new Set()};const owned=job;
+    const run=new Promise((resolve,reject)=>{this.queue.push({job:owned,priority:priority==='low'?'low':'high',run:()=>{abort(controller.signal);return requestPlan({config,key:this.settings.getKey(),lines,signal:controller.signal,fetchImpl:this.fetchImpl});},resolve,reject});this.#pump();});
+    this.pending.set(id,owned);
     job.promise=run.then(result=>{abort(controller.signal);if(version!==this.version)throw new DOMException('已取消','AbortError');this.cache.set(id,result);while(this.cache.size>this.maxEntries||[...this.cache.values()].reduce((n,v)=>n+Buffer.byteLength(v.text,'utf8'),0)>this.maxBytes)this.cache.delete(this.cache.keys().next().value);return result;}).finally(()=>{if(this.pending.get(id)===owned)this.pending.delete(id);});job.promise.catch(()=>{});
    }
    return new Promise((resolve,reject)=>{const consumer={};job.consumers.add(consumer);const cleanup=()=>{signal?.removeEventListener('abort',cancel);job.consumers.delete(consumer);};const cancel=()=>{cleanup();if(!job.consumers.size)job.controller.abort();reject(new DOMException('已取消','AbortError'));};signal?.addEventListener('abort',cancel,{once:true});job.promise.then(result=>{cleanup();if(signal?.aborted)return reject(new DOMException('已取消','AbortError'));resolve({...result});},error=>{cleanup();reject(error);});if(signal?.aborted)cancel();});
   }catch(error){return Promise.reject(error);}
  }
- cancelPending(){for(const job of this.pending.values())job.controller.abort();this.pending.clear();}
+ cancelPending(){for(const job of this.pending.values())job.controller.abort();this.pending.clear();for(const item of this.queue.splice(0))item.reject(new DOMException('已取消','AbortError'));}
  reset(){this.version++;this.cancelPending();this.cache.clear();}
 }
 module.exports={endpoint,input,applyPlan,localFormat,AgentSettings,LayoutAgent};

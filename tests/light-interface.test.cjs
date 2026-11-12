@@ -55,3 +55,31 @@ test('Breeze云端设置有独立密钥与voice_id，保存不覆盖302字段',a
 test('页面锁定时禁用导航与缩放，保留停止并显示锁定状态',async()=>{const h=await shell();h.events.context({mode:'reader',loading:false,books:[],zoom:.5,locked:true,canBack:true,canForward:true});h.events.panel({state:'speaking',ready:true,text:'正文。',voices:[],auto:true,rate:1});for(const id of ['back','forward','reload','zoom-out','zoom-in','zoom-reset','home'])assert.equal(h.document.getElementById(id).disabled,true,id);assert.equal(h.document.getElementById('url').readOnly,true);assert.equal(h.document.getElementById('stop').disabled,false);assert.match(h.document.getElementById('page-lock-state')?.textContent||'',/已锁定/);});
 test('傻瓜式主按钮根据状态朗读暂停继续，额外准备按钮默认隐藏',async()=>{const h=await shell();h.events.context({mode:'reader',loading:false,books:[]});for(const id of ['inspect','pause','resume','check-ahead','prebuffer','auto'])assert.equal(h.document.getElementById(id).hasAttribute('hidden')||h.document.getElementById(id).closest('[hidden]')!==null,true,id);h.events.panel({state:'speaking',ready:true,text:'正文。',voices:[]});assert.equal(h.document.getElementById('start').disabled,false);assert.match(h.document.getElementById('start').textContent,/暂停/);await h.click('start');assert.equal(h.calls.at(-1).action,'pause');h.events.panel({state:'paused',ready:true,text:'正文。',voices:[]});await h.click('start');assert.equal(h.calls.at(-1).action,'resume');h.events.panel({state:'idle',ready:true,text:'正文。',voices:[]});await h.click('start');assert.equal(h.calls.at(-1).action,'start');});
 test('停止听书解除锁页后，书架按钮恢复可用',async()=>{const h=await shell();h.events.context({mode:'reader',locked:true});assert.equal(h.document.getElementById('home').disabled,true);h.events.context({mode:'reader',locked:false});assert.equal(h.document.getElementById('home').disabled,false);});
+test('Meoo云端支持模型联动音色、独立Cookie保存不回填且播放台显示渠道音色',async()=>{
+ const h=await settings(true,undefined,undefined,{meoo:{model:'qwen-audio-3.0-tts-plus',voice:'female-warm',hasKey:false}}),d=h.document;
+ assert.ok(d.getElementById('engine-meoo'));
+ d.getElementById('engine-meoo').onchange();
+ // Unconfigured Meoo blocks paid sample request
+ await d.getElementById('sample').onclick();
+ assert.equal(h.calls.some(c=>c.action==='sample'),false);
+ assert.match(d.getElementById('status').textContent,/Meoo Cookie/);
+ // Switching model updates voice options automatically
+ d.getElementById('meoo-model').value='qwen-audio-3.0-tts-flash';
+ d.getElementById('meoo-model').onchange();
+ assert.equal(d.getElementById('meoo-voice').value,'female-natural');
+ d.getElementById('meoo-cookie').value='sid=fixture-cookie';
+ await d.getElementById('settings').onsubmit({preventDefault(){},submitter:d.getElementById('save')});
+ const save=h.calls.findLast(c=>c.action==='save');
+ assert.equal(save.engine,'meoo');
+ assert.equal(save.meooCookie,'sid=fixture-cookie');
+ assert.equal(save.meooModel,'qwen-audio-3.0-tts-flash');
+ assert.equal(save.meooVoice,'female-natural');
+ assert.equal(save.voice,'Kore');
+ assert.equal(d.getElementById('meoo-cookie').value,'');
+
+ const s=await shell();
+ s.events.context({mode:'reader',loading:false,books:[]});
+ s.events.panel({engine:'meoo',cloud:true,voice:'female-warm',voiceName:'温暖女声',state:'idle',ready:false,text:'',voices:[]});
+ assert.match(s.document.getElementById('voice-chip').textContent,/Meoo 云端 · 温暖女声/);
+ assert.match(s.document.getElementById('status-voice').textContent,/CH MEOO-CLOUD/);
+});

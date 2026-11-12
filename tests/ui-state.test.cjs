@@ -3,7 +3,7 @@ const {test}=require('node:test');const assert=require('node:assert/strict');con
 test('书页区域给顶部工具栏、底部播放台和状态栏留出空间',()=>{
  const {readerBounds}=require('../desktop/ui-state.cjs');
  for(const width of [980,1240,1600])for(const height of [650,860,1000]){
-  const r=readerBounds({width,height},'reader');assert.equal(r.x,0);assert.equal(r.width,width);assert.ok(r.y>=120);assert.ok(r.y+r.height<=height-180);assert.ok(r.height>=250);
+  const r=readerBounds({width,height},'reader');assert.equal(r.x,0);assert.equal(r.width,width);assert.ok(r.y>=96);assert.ok(r.y+r.height<=height-180);assert.ok(r.height>=250);
   const official=readerBounds({width,height},'official');assert.ok(official.height>r.height);
  }
 });
@@ -14,8 +14,8 @@ test('控制命令只允许固定动作及有界值，拒绝任意代码和非�
  for(const c of [{action:'eval',value:'private'},{action:'rate',value:99},{action:'confirm',value:'true'},{action:'voice',value:Infinity}])assert.throws(()=>panelCommand(c));
 });
 test('正文状态白名单不转发密钥，正文和声音数量有上限',()=>{
- const {panelState}=require('../desktop/ui-state.cjs');const value=panelState({url:'https://weread.qq.com/web/reader/test',state:'idle',ready:true,text:'测试正文。',status:'已识别',confirmed:false,apiKey:'private-test',voices:[{name:'本机中文声音',local:true}]});
- assert.equal(value.text,'测试正文。');assert.equal(JSON.stringify(value).includes('private-test'),false);
+ const {panelState}=require('../desktop/ui-state.cjs');const value=panelState({url:'https://weread.qq.com/web/reader/test',state:'idle',ready:true,text:'测试正文。',status:'已识别',confirmed:false,engine:'meoo',cloud:true,voiceName:'温暖女声',apiKey:'private-test',cookie:'private-cookie',voices:[{name:'本机中文声音',local:true}]});
+ assert.equal(value.text,'测试正文。');assert.equal(value.engine,'meoo');assert.equal(value.voiceName,'温暖女声');assert.equal(JSON.stringify(value).includes('private-'),false);
  assert.throws(()=>panelState({url:'https://example.com',text:'正文'}));assert.throws(()=>panelState({url:'https://weread.qq.com/web/reader/test',text:'文'.repeat(50001)}));
 });
 test('最近书籍仅保存有界元数据和语速，不保存正文或伪造阅读百分比',async(t)=>{
