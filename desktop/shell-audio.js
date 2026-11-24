@@ -12,6 +12,7 @@ window.reader.onAudio(command=>{
   audio.preload='auto';audio.playbackRate=command.rate;audio.preservesPitch=true;audio.onloadedmetadata=initialize;audio.ondurationchange=initialize;audio.oncanplay=initialize;audio.ontimeupdate=progress;audio.onplay=progress;audio.onpause=progress;audio.onseeking=progress;audio.onseeked=progress;audio.onended=()=>{progress();complete(true);};audio.onerror=()=>complete(false);return;
  }
  if(!current||current.id!==command.id)return;
+ if(command.type==='rate'&&Number.isFinite(command.rate)&&command.rate>=.5&&command.rate<=2){current.audio.playbackRate=command.rate;return;}
  if(command.type==='pause'){current.paused=true;current.audio.pause();}
  if(command.type==='resume'){const entry=current;entry.paused=false;if(entry.initialized)void entry.audio.play().catch(()=>{if(current===entry){clear();window.reader.audioComplete({id:entry.id,ok:false});}});}
 });

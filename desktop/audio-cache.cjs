@@ -21,7 +21,7 @@ class AudioCache{
  ensure(identity,generate){
   const key=cacheKey(identity),entry=this.entries.get(key);if(entry)return Promise.resolve(entry.file);
   const persisted=this.persistentStore?.getAudioMeta(identity);
-  if(persisted){this.entries.set(key,{file:persisted.file,bytes:persisted.bytes,duration:persisted.duration,persisted:true});return Promise.resolve(persisted.file);}
+  if(persisted){if((!persisted.book&&identity.book)||(identity.chapter&&!persisted.chapters?.includes(identity.chapter)))void this.persistentStore.tagAudio?.(identity).catch(()=>{});this.entries.set(key,{file:persisted.file,bytes:persisted.bytes,duration:persisted.duration,persisted:true});return Promise.resolve(persisted.file);}
   if(this.jobs.has(key))return this.jobs.get(key);
   const epoch=this.epoch,signal=this.controller.signal;
   const run=async()=>{

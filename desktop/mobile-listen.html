@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+ <meta name="referrer" content="no-referrer">
+ <meta name="theme-color" content="#f5f3ea">
+ <title>随身听读</title>
+ <link rel="stylesheet" href="/mobile-listen.css">
+ <script src="/mobile-listen.js" defer></script>
+</head>
+<body>
+ <header class="topbar">
+  <div class="topbar-inner">
+   <strong id="book-title">随身听读</strong>
+   <details id="contents" hidden>
+    <summary>目录</summary>
+    <nav id="chapter-list" aria-label="听读章节"></nav>
+   </details>
+  </div>
+ </header>
+ <main id="session-state" class="session-state">
+  <h1 id="session-message" role="status">正在读取书籍…</h1>
+  <button id="reload-session" type="button" hidden>重新加载</button>
+ </main>
+ <main id="reader" hidden>
+  <article class="reading-column">
+   <div class="page-nav">
+    <button id="previous-page" type="button">‹ 上一页</button>
+    <span id="page-position"></span>
+    <button id="next-page" type="button">下一页 ›</button>
+   </div>
+   <h1 id="chapter-title" tabindex="-1"></h1>
+   <div id="segments"></div>
+  </article>
+ </main>
+ <footer id="player" hidden>
+  <div class="player-inner">
+   <div class="player-toolbar">
+    <button id="previous-segment" type="button">‹ 上一段</button>
+    <span id="audio-position"></span>
+    <button id="next-segment" type="button">下一段 ›</button>
+   </div>
+   <div id="audio-controls" class="audio-controls" hidden>
+    <button id="audio-toggle" type="button">播放</button>
+    <div class="audio-timeline">
+     <input id="audio-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="整条音频的播放进度" disabled>
+     <div class="audio-times"><span id="audio-elapsed">0:00</span><span id="audio-duration">0:00</span></div>
+    </div>
+   </div>
+   <audio id="audio" preload="metadata" hidden></audio>
+   <div id="player-feedback" class="player-feedback" hidden>
+    <p id="playback-status" role="status"></p>
+    <button id="retry-audio" type="button" hidden>重试音频</button>
+   </div>
+   <div id="sync-feedback" class="player-feedback" hidden>
+    <p id="sync-status" role="status"></p>
+    <button id="reload-publication" type="button" hidden>加载新版</button>
+   </div>
+  </div>
+ </footer>
+</body>
+</html>

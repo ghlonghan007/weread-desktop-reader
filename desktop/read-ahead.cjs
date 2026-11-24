@@ -16,6 +16,7 @@ function createReadAhead({open,inspect,advance,close,delay=(signal)=>new Promise
     for(let attempt=0;attempt<40;attempt++){
      abort(signal);const state=await inspect(worker,signal);latest=state;abort(signal);
      if(state.status==='blocked')throw new Error('需要登录、验证或阅读权限。');
+     if(state.status==='obscured')throw new Error('后台目录遮挡正文，已停止预缓存。');
      if(!isBookURL(state.url)||bookIdentity(state.url)!==book)throw new Error('后台已离开当前书籍位置。');
      if(state.status==='ready'&&typeof state.text==='string'&&state.text.trim()){
       const key=state.hash||state.url+'|'+state.text;

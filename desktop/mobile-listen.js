@@ -1,0 +1,516 @@
+(() => {
+ 'use strict';
+
+ const element = id => document.getElementById(id);
+ const audio = element('audio');
+ const controls = element('audio-controls');
+ const toggle = element('audio-toggle');
+ const seek = element('audio-seek');
+ const reader = element('reader');
+ const segments = element('segments');
+ const contents = element('contents');
+ const key = new URLSearchParams(location.hash.slice(1)).get('key') || '';
+ const validKey = /^[A-Za-z0-9_-]{43}$|^[A-Za-z0-9_-]{1,128}\.[A-Za-z0-9_-]{1,128}$/.test(key);
+ const headers = {Authorization: 'Bearer ' + key};
+ let publication = null;
+ let stream = null;
+ let position = {page: 0, segment: 0};
+ let pendingSeek = null;
+ let mediaReady = false;
+ let editingSeek = false;
+ let sourceVersion = 0;
+ let catalog = [];
+ let checkpointKey = '';
+ let stale = false;
+ let writing = false;
+ let queued = null;
+ let lastSynced = '';
+ let remoteVersion = '';
+ let lastTick = 0;
+
+ function readSession() {
+  return fetch('/api/session', {headers, cache: 'no-store', credentials: 'omit', redirect: 'error'});
+ }
+
+ function expired(status) {
+  return [401, 403, 404, 410].includes(status);
+ }
+
+ function resetReader(message, retry = false) {
+  publication = null;
+  stream = null;
+  pendingSeek = null;
+  mediaReady = editingSeek = false;
+  queued = null;
+  ++sourceVersion;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  segments.replaceChildren();
+  element('chapter-list').replaceChildren();
+  element('chapter-title').textContent = '';
+  element('book-title').textContent = '随身听读';
+  document.title = '随身听读';
+  contents.removeAttribute('open');
+  controls.hidden = contents.hidden = reader.hidden = element('player').hidden = true;
+  element('session-message').textContent = message;
+  element('reload-session').hidden = !retry;
+  element('session-state').hidden = false;
+ }
+
+ function positionFrom(value) {
+  if (!value || !Number.isSafeInteger(value.page) || !Number.isSafeInteger(value.segment)) return null;
+  const segment = publication.pages[value.page]?.segments[value.segment];
+  if (!segment) return null;
+  const duration = Number.isFinite(segment.duration) ? segment.duration : Infinity;
+  const time = Number.isFinite(value.time) ? Math.min(duration, Math.max(0, value.time)) : 0;
+  return {page: value.page, segment: value.segment, time};
+ }
+
+ function localPosition() {
+  if (!checkpointKey) return null;
+  try {
+   const saved = JSON.parse(window.localStorage.getItem(checkpointKey));
+   const checkpoint = positionFrom(saved);
+   return checkpoint && {checkpoint, pendingAgainst: saved.pendingAgainst};
+  } catch {
+   return null;
+  }
+ }
+
+ const cueKey = ({page, segment}) => page + '/' + segment;
+
+ function streamFrom(value) {
+  const data = value.stream;
+  if (!Number.isFinite(data?.duration) || data.duration <= 0 || !Array.isArray(data.cues) || !data.cues.length) return null;
+  const byPosition = new Map();
+  let previous;
+  for (const cue of data.cues) {
+   if (!Number.isSafeInteger(cue?.page) || !Number.isSafeInteger(cue?.segment)
+    || !value.pages[cue.page]?.segments[cue.segment]?.ready
+    || !Number.isFinite(cue.start) || cue.start < 0 || cue.start >= data.duration
+    || !Number.isFinite(cue.duration) || cue.duration <= 0) return null;
+   if (previous) {
+    const nextWithinPage = previous.segment + 1 < value.pages[previous.page].segments.length;
+    const expectedPage = previous.page + (nextWithinPage ? 0 : 1);
+    const expectedSegment = nextWithinPage ? previous.segment + 1 : 0;
+    if (cue.page !== expectedPage || cue.segment !== expectedSegment || cue.start <= previous.start) return null;
+   } else if (cue.start !== 0) return null;
+   byPosition.set(cueKey(cue), cue);
+   previous = cue;
+  }
+  return {duration: data.duration, cues: data.cues, byPosition};
+ }
+
+ function cueFor(at = position) {
+  return stream?.byPosition.get(cueKey(at));
+ }
+
+ function cueAt(time) {
+  const {cues} = stream;
+  let low = 0, high = cues.length;
+  while (low + 1 < high) {
+   const mid = Math.floor((low + high) / 2);
+   if (cues[mid].start <= time) low = mid;
+   else high = mid;
+  }
+  return cues[low];
+ }
+
+ function currentPosition() {
+  const cue = cueFor();
+  const time = cue ? Math.min(cue.duration, (pendingSeek ?? audio.currentTime) - cue.start) : position.time;
+  return positionFrom({...position, time});
+ }
+
+ const signature = value => [value.page, value.segment, value.time].join('/');
+ const checkpointVersion = value => value ? signature(value) + '/' + (value.updatedAt ?? '') : '';
+
+ function storePosition(checkpoint, pending) {
+  if (!checkpointKey) return;
+  const value = pending ? {...checkpoint, pendingAgainst: remoteVersion} : checkpoint;
+  try {
+   window.localStorage.setItem(checkpointKey, JSON.stringify(value));
+  } catch {}
+ }
+
+ function syncFeedback(message = '', reload = false) {
+  element('sync-status').textContent = message;
+  element('reload-publication').hidden = !reload;
+  element('sync-feedback').hidden = !message;
+ }
+
+ function publicationChanged() {
+  stale = true;
+  queued = null;
+  audio.pause();
+  updateAudioControls();
+  syncFeedback('这本书已更新，请加载新版以继续听读。', true);
+ }
+
+ async function syncPosition() {
+  if (writing || !queued) return;
+  writing = true;
+  const origin = publication;
+  try {
+   while (publication === origin && queued && !stale) {
+    const checkpoint = queued;
+    queued = null;
+    const signatureAtSend = signature(checkpoint);
+    if (signatureAtSend === lastSynced) {
+     storePosition(checkpoint, false);
+     continue;
+    }
+    try {
+     const response = await fetch('/api/progress', {
+      method: 'POST', headers: {...headers, 'Content-Type': 'application/json'},
+      credentials: 'omit', redirect: 'error', keepalive: true,
+      body: JSON.stringify({...checkpoint, revision: origin.revision})
+     });
+     if (publication !== origin) return;
+     if (response.status === 409) {
+      publicationChanged();
+      return;
+     }
+     if (expired(response.status)) {
+      resetReader('这个听读链接已结束或失效。');
+      return;
+     }
+     if (!response.ok) throw new Error('progress');
+     const {progress} = await response.json();
+     if (publication !== origin) return;
+     remoteVersion = checkpointVersion(progress);
+     lastSynced = signatureAtSend;
+     storePosition(queued || checkpoint, Boolean(queued));
+     syncFeedback();
+    } catch {
+     if (publication === origin) {
+      queued ??= checkpoint;
+      syncFeedback('暂时无法同步进度，联网后会重试。');
+     }
+     break;
+    }
+   }
+  } finally {
+   writing = false;
+   if (queued && publication !== origin) void syncPosition();
+  }
+ }
+
+ function savePosition(sync) {
+  if (!publication) return;
+  const checkpoint = currentPosition();
+  const syncEnabled = sync && publication.sync === true && typeof publication.revision === 'string' && !stale;
+  const pending = syncEnabled && (writing || signature(checkpoint) !== lastSynced);
+  storePosition(checkpoint, pending);
+  if (syncEnabled) {
+   queued = checkpoint;
+   void syncPosition();
+  }
+ }
+
+ function playbackFeedback(message = '', retry = false) {
+  element('playback-status').textContent = message;
+  element('retry-audio').hidden = !retry;
+  element('player-feedback').hidden = !message;
+ }
+
+ function formatTime(seconds) {
+  const whole = Number.isFinite(seconds) ? Math.floor(seconds) : 0;
+  const hours = Math.floor(whole / 3600);
+  const minutes = hours ? String(Math.floor(whole / 60) % 60).padStart(2, '0') : Math.floor(whole / 60);
+  return (hours ? hours + ':' : '') + minutes + ':' + String(whole % 60).padStart(2, '0');
+ }
+
+ function streamDuration() {
+  return mediaReady && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : stream?.duration || 0;
+ }
+
+ function updateAudioControls() {
+  toggle.textContent = audio.paused || audio.ended ? '播放' : '暂停';
+  toggle.disabled = !cueFor() || stale;
+  const duration = streamDuration();
+  seek.disabled = !mediaReady || duration <= 0 || stale;
+  seek.max = String(duration);
+  if (!editingSeek) seek.value = String(Math.min(duration, pendingSeek ?? audio.currentTime));
+  element('audio-elapsed').textContent = formatTime(Number(seek.value));
+  element('audio-duration').textContent = formatTime(duration);
+ }
+
+ function playAudio() {
+  const revision = sourceVersion;
+  return audio.play().then(() => {
+   if (revision === sourceVersion && cueFor() && !stale) playbackFeedback();
+  }).catch(() => {
+   if (revision === sourceVersion && cueFor() && !stale && !audio.error) playbackFeedback('点按播放继续听。');
+  });
+ }
+
+ function adjacent(offset) {
+  const {page, segment} = position;
+  const current = publication.pages[page].segments;
+  if (current[segment + offset]) return {page, segment: segment + offset};
+  const next = publication.pages[page + offset]?.segments;
+  return next ? {page: page + offset, segment: offset > 0 ? 0 : next.length - 1} : null;
+ }
+
+ function applyPage() {
+  const {page} = position;
+  const data = publication.pages[page];
+  element('chapter-title').textContent = data.chapter || '正文';
+  element('page-position').textContent = '第 ' + (page + 1) + ' / ' + publication.pages.length + ' 页';
+  element('previous-page').disabled = page === 0;
+  element('next-page').disabled = page + 1 >= publication.pages.length;
+  const fragment = document.createDocumentFragment();
+  for (const [index, segment] of data.segments.entries()) {
+   const item = document.createElement('button');
+   item.type = 'button';
+   item.className = 'segment';
+   item.textContent = segment.text;
+   item.onclick = () => selectPosition({page, segment: index}, {play: true, scroll: false});
+   fragment.append(item);
+  }
+  segments.replaceChildren(fragment);
+  for (const chapter of catalog) {
+   if (page >= chapter.start && page <= chapter.end) chapter.button.setAttribute('aria-current', 'true');
+   else chapter.button.removeAttribute('aria-current');
+  }
+ }
+
+ function applyContents() {
+  catalog = [];
+  for (const [index, page] of publication.pages.entries()) {
+   const title = page.chapter || '正文';
+   const last = catalog.at(-1);
+   if (last?.title === title) last.end = index;
+   else catalog.push({title, start: index, end: index});
+  }
+  const fragment = document.createDocumentFragment();
+  for (const chapter of catalog) {
+   const button = document.createElement('button');
+   const label = document.createElement('span');
+   const range = document.createElement('small');
+   label.textContent = chapter.title;
+   range.textContent = chapter.start === chapter.end
+    ? '第 ' + (chapter.start + 1) + ' 页'
+    : '第 ' + (chapter.start + 1) + '–' + (chapter.end + 1) + ' 页';
+   button.type = 'button';
+   button.className = 'chapter-entry';
+   button.append(label, range);
+   button.onclick = () => {
+    contents.removeAttribute('open');
+    selectPosition({page: chapter.start, segment: 0}, {scroll: false});
+    reader.scrollTop = 0;
+    element('chapter-title').focus({preventScroll: true});
+   };
+   chapter.button = button;
+   fragment.append(button);
+  }
+  element('chapter-list').replaceChildren(fragment);
+ }
+
+ function revealPosition(next, {scroll = true, render = false} = {}) {
+  const pageChanged = next.page !== position.page || render;
+  position = next;
+  if (pageChanged) {
+   applyPage();
+   reader.scrollTop = 0;
+  }
+  segments.querySelector('[aria-current="true"]')?.removeAttribute('aria-current');
+  const selected = segments.children[position.segment];
+  selected.setAttribute('aria-current', 'true');
+  if (scroll) selected.scrollIntoView?.({block: 'nearest'});
+  element('previous-segment').disabled = !adjacent(-1);
+  element('next-segment').disabled = !adjacent(1);
+  element('audio-position').textContent = '第 ' + (position.segment + 1) + ' / '
+   + publication.pages[position.page].segments.length + ' 段';
+ }
+
+ function seekStream(time) {
+  editingSeek = false;
+  const target = Math.min(streamDuration(), Math.max(0, time));
+  if (mediaReady) {
+   audio.currentTime = target;
+   pendingSeek = null;
+  } else pendingSeek = target;
+ }
+
+ function selectPosition(target, {play = false, scroll = true, sync = true, render = false, streamTime} = {}) {
+  const next = positionFrom(target);
+  if (!next) return;
+  const cue = cueFor(next);
+  if (!play || !cue || stale) audio.pause();
+  revealPosition(next, {scroll, render});
+  if (cue && !stale) {
+   seekStream(streamTime ?? cue.start + Math.min(cue.duration, next.time));
+   playbackFeedback();
+  } else {
+   const segment = publication.pages[next.page].segments[next.segment];
+   const message = segment.ready
+    ? (stream ? '这一段不在当前连续音频内。' : '此分享暂无连续音频，请从桌面端重新同步。')
+    : '这段还没有音频，可以继续阅读。';
+   if (!stale) playbackFeedback(message);
+  }
+  updateAudioControls();
+  savePosition(sync);
+  if (play && cue && !stale && audio.paused) void playAudio();
+ }
+
+ function followAudio() {
+  if (!mediaReady || pendingSeek !== null || stale || !cueFor()) return;
+  const cue = cueAt(audio.currentTime);
+  if (position.page !== cue.page || position.segment !== cue.segment) revealPosition({page: cue.page, segment: cue.segment});
+ }
+
+ function loadStream() {
+  controls.hidden = !stream;
+  if (!stream) return;
+  const query = new URLSearchParams({key});
+  if (typeof publication.revision === 'string') query.set('revision', publication.revision);
+  audio.setAttribute('src', '/api/stream?' + query);
+ }
+
+ function goToPage(offset) {
+  selectPosition({page: position.page + offset, segment: 0}, {scroll: false});
+ }
+
+ function goToSegment(offset) {
+  selectPosition(adjacent(offset), {play: !audio.paused});
+ }
+
+ function validPublication(value) {
+  return typeof value?.title === 'string' && value.title.trim()
+   && Array.isArray(value.pages) && value.pages.length > 0
+   && value.pages.every(page => typeof page?.chapter === 'string'
+    && Array.isArray(page.segments) && page.segments.length > 0
+    && page.segments.every(segment => typeof segment?.text === 'string' && typeof segment.ready === 'boolean'));
+ }
+
+ async function loadSession() {
+  if (!validKey) {
+   resetReader('请从桌面端打开有效的听读分享链接。');
+   return;
+  }
+  resetReader('正在读取书籍…');
+  try {
+   const response = await readSession();
+   if (expired(response.status)) {
+    resetReader('这个听读链接已结束或失效。');
+    return;
+   }
+   if (!response.ok) throw new Error('session');
+   const value = await response.json();
+   if (!validPublication(value)) {
+    resetReader('这本书暂无可读的内容。');
+    return;
+   }
+   publication = value;
+   stream = streamFrom(value);
+   stale = false;
+   lastTick = 0;
+   const publishedId = typeof value.id === 'string' ? value.id : '';
+   checkpointKey = publishedId ? 'weread-mobile:' + publishedId + ':' + (value.revision || '') : '';
+   const remote = positionFrom(value.progress);
+   remoteVersion = checkpointVersion(remote && value.progress);
+   const local = localPosition();
+   const publishedStart = remote || positionFrom(value.start) || {page: 0, segment: 0, time: 0};
+   const replayPending = value.sync === true && local?.pendingAgainst === remoteVersion;
+   const start = replayPending ? local.checkpoint : remote || local?.checkpoint || publishedStart;
+   lastSynced = signature(replayPending ? publishedStart : start);
+   document.title = value.title;
+   element('book-title').textContent = value.title;
+   applyContents();
+   syncFeedback();
+   element('session-state').hidden = true;
+   contents.hidden = reader.hidden = element('player').hidden = false;
+   loadStream();
+   selectPosition(start, {sync: replayPending, render: true});
+  } catch {
+   resetReader('暂时无法连接听读服务。', true);
+  }
+ }
+
+ element('previous-page').onclick = () => goToPage(-1);
+ element('next-page').onclick = () => goToPage(1);
+ element('previous-segment').onclick = () => goToSegment(-1);
+ element('next-segment').onclick = () => goToSegment(1);
+ element('retry-audio').onclick = () => {
+  if (!publication || !cueFor() || stale) return;
+  pendingSeek = pendingSeek ?? audio.currentTime;
+  mediaReady = false;
+  audio.load();
+  void playAudio();
+ };
+ element('reload-session').onclick = element('reload-publication').onclick = () => void loadSession();
+ toggle.onclick = () => {
+  if (!publication || !cueFor() || stale) return;
+  if (audio.paused) return playAudio();
+  audio.pause();
+ };
+ seek.addEventListener('input', () => {
+  editingSeek = true;
+  updateAudioControls();
+ });
+ seek.addEventListener('change', () => {
+  editingSeek = false;
+  if (seek.disabled || !stream || stale) return;
+  const time = Number(seek.value);
+  const {page, segment} = cueAt(time);
+  selectPosition({page, segment}, {play: !audio.paused, streamTime: time});
+ });
+ seek.addEventListener('blur', () => {
+  editingSeek = false;
+  updateAudioControls();
+ });
+ audio.addEventListener('loadedmetadata', () => {
+  if (!stream) return;
+  mediaReady = true;
+  if (pendingSeek !== null) seekStream(pendingSeek);
+  updateAudioControls();
+ });
+ audio.addEventListener('play', updateAudioControls);
+ audio.addEventListener('timeupdate', () => {
+  followAudio();
+  updateAudioControls();
+  if (!publication || audio.paused || Date.now() - lastTick < 5000) return;
+  lastTick = Date.now();
+  savePosition(true);
+ });
+ audio.addEventListener('pause', () => {
+  followAudio();
+  updateAudioControls();
+  savePosition(true);
+ });
+ audio.addEventListener('ended', () => {
+  if (!publication || !stream || stale || !cueFor()) return;
+  followAudio();
+  updateAudioControls();
+  const next = adjacent(1);
+  if (next && !cueFor(next)) selectPosition(next);
+  else {
+   savePosition(true);
+   playbackFeedback('已听到同步音频的末尾。');
+  }
+ });
+ audio.addEventListener('error', async () => {
+  if (!publication || !audio.getAttribute('src')) return;
+  const revision = sourceVersion;
+  playbackFeedback('暂时无法播放连续音频。', true);
+  try {
+   const response = await readSession();
+   if (revision !== sourceVersion) return;
+   if (expired(response.status)) {
+    resetReader('这个听读链接已结束或失效。');
+   } else if (response.ok && typeof publication.revision === 'string') {
+    const latest = await response.json();
+    if (revision === sourceVersion && typeof latest?.revision === 'string' && latest.revision !== publication.revision) publicationChanged();
+   }
+  } catch {}
+ });
+ document.addEventListener('click', event => {
+  if (!contents.contains(event.target)) contents.removeAttribute('open');
+ });
+ window.addEventListener('online', () => savePosition(true));
+ window.addEventListener('pagehide', () => savePosition(true));
+ void loadSession();
+})();

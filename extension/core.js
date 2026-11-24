@@ -33,12 +33,20 @@
   }
   if(current)parts.push(current);return parts.filter(Boolean);
  }
+ function mapSegmentIndex(previous,next,index){
+  if(!Array.isArray(previous)||!Array.isArray(next)||!previous.length||!next.length||!previous.every(x=>typeof x==='string')||!next.every(x=>typeof x==='string')||!Number.isSafeInteger(index)||index<0||index>previous.length)return null;
+  const compact=x=>x.replace(/\s/gu,'');
+  if(compact(previous.join(''))!==compact(next.join('')))return null;
+  const offset=compact(previous.slice(0,index).join('')).length;
+  if(offset===compact(previous.join('')).length)return next.length;
+  let end=0;for(let i=0;i<next.length;i++){end+=compact(next[i]).length;if(offset<end)return i;}return null;
+ }
  function samePageText(a,b){
   if(typeof a!=='string'||typeof b!=='string'||!a.trim()||!b.trim())return false;
   if(a.replace(/\s/gu,'')===b.replace(/\s/gu,''))return true;
   const clean=value=>value.normalize('NFKC').replace(/(?<=\p{N})[.,:;](?=\p{N})/gu,char=>String.fromCharCode(0xe000+char.charCodeAt(0))).replace(/[\s，,。.!！?？；;:：“”‘’"'「」『』、（）()【】\[\]《》〈〉…·]/gu,'');
   const x=clean(a),y=clean(b);return x.length>=32&&x===y;
  }
- const api={split,splitAudioText,samePageText,Playback};
+ const api={split,splitAudioText,mapSegmentIndex,samePageText,Playback};
  if(typeof module!=='undefined')module.exports=api;else root.WeReadCore=api;
 })(globalThis);

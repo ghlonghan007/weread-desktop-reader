@@ -1,17 +1,16 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>语音设置</title><link rel="stylesheet" href="settings.css"></head><body>
 <header class="settings-titlebar">
- <div class="title-spacer"></div>
- <strong class="win-title">语音设置</strong>
- <div class="title-right">
-  <nav class="settings-tabs" aria-label="设置分类">
-   <button id="tab-speech" type="button" class="selected" aria-pressed="true">朗读声音</button>
-   <button id="tab-agent" type="button" aria-pressed="false">正文 Agent</button>
-  </nav>
-  <span class="title-tag">TTS-01</span>
- </div>
+ <button id="settings-close" class="settings-back" type="button">← 返回</button>
+ <strong class="win-title">设置</strong>
+ <div class="title-right"><span class="title-tag">TTS-01</span></div>
 </header>
 
 <main>
+ <div class="settings-layout"><nav class="settings-tabs" aria-label="设置分类"><span class="settings-nav-label">SETTINGS</span>
+   <button id="tab-speech" type="button" class="selected" aria-pressed="true">声音</button>
+   <button id="tab-agent" type="button" aria-pressed="false">正文整理</button>
+   <button id="tab-cache" type="button" aria-pressed="false">缓存与其他</button>
+ </nav><div class="settings-content">
  <section id="speech-pane">
   <form id="settings" class="tts-console">
    <div class="channels-col">
@@ -28,7 +27,7 @@
        <span class="channel-desc">设备端运行 · 免费 · 完全私密</span>
       </div>
       <span class="badge current-badge">当前使用</span>
-      <span class="badge idle-badge">可用</span>
+      <span class="badge idle-badge">未选择</span>
      </label>
      <div id="breeze-options" class="channel-options" hidden>
       <label class="field"><span>资源目录</span><input id="breeze-root" autocomplete="off" spellcheck="false" placeholder="选择已有 Breeze 环境和模型所在的资源目录" maxlength="4096"></label>
@@ -53,13 +52,15 @@
        <span class="channel-desc">云端朗读 · 按用量扣费</span>
       </div>
       <span class="badge current-badge">当前使用</span>
-      <span class="badge idle-badge">可用</span>
+      <span class="badge idle-badge">未选择</span>
      </label>
      <div id="cloud-options" class="channel-options">
+      <details class="advanced-options"><summary>高级设置 · 模型与密钥</summary>
       <label class="field"><span>密钥</span><span class="key-input"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-••••••••••••••••（留空保留已保存密钥）"><button id="show-key" type="button" aria-label="显示新输入的密钥"><img src="icons/eye.svg" alt=""></button></span></label>
       <label class="field"><span>模型</span><select id="preset"><option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS</option><option value="doubao">豆包中文语音</option><option value="custom">自定义模型</option></select></label>
       <label id="custom-model" class="field" hidden><span>模型 ID</span><input id="model" maxlength="150" spellcheck="false"></label>
       <label class="field"><span>音色 ID</span><input id="voice" maxlength="150" spellcheck="false"></label>
+      </details>
      </div>
      <div class="status-row">
       <span id="cloud-lamp" class="status-lamp"></span>
@@ -75,14 +76,16 @@
        <span class="channel-desc">官方 Developer API · 固定 voice_id · 本机不加载模型</span>
       </div>
       <span class="badge current-badge">当前使用</span>
-      <span class="badge idle-badge">可用</span>
+      <span class="badge idle-badge">未选择</span>
      </label>
      <div id="breeze-api-options" class="channel-options" hidden>
+      <details class="advanced-options"><summary>高级设置 · 音色与密钥</summary>
       <label class="field"><span>密钥</span><span class="key-input"><input id="breeze-api-key" type="password" autocomplete="off" spellcheck="false" placeholder="输入新密钥；留空保留已保存密钥"></span></label>
       <label class="field"><span>音色 ID</span><input id="breeze-api-voice" maxlength="124" spellcheck="false" placeholder="voc_xeh3w54cqvnp"></label>
       <div class="card-inline-actions">
        <button id="check-breeze-api" type="button" class="mini-btn">检查连接与音色</button>
       </div>
+      </details>
      </div>
      <div class="status-row">
       <span id="breeze-api-lamp" class="status-lamp"></span>
@@ -98,9 +101,10 @@
        <span class="channel-desc">AI Studio 语音合成 · Qwen TTS 3.0 · 独立 Cookie 鉴权</span>
       </div>
       <span class="badge current-badge">当前使用</span>
-      <span class="badge idle-badge">可用</span>
+      <span class="badge idle-badge">未选择</span>
      </label>
      <div id="meoo-options" class="channel-options" hidden>
+      <details class="advanced-options"><summary>高级设置 · 模型与登录</summary>
       <label class="field"><span>Cookie</span><span class="key-input"><input id="meoo-cookie" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 Cookie 或完整 curl 命令；留空保留已保存项"><button id="show-meoo-cookie" type="button" aria-label="显示新输入的 Cookie"><img src="icons/eye.svg" alt=""></button></span></label>
       <label class="field"><span>模型</span><select id="meoo-model" aria-label="Meoo 语音模型"><option value="qwen-audio-3.0-tts-plus">Qwen TTS 3.0 Plus</option><option value="qwen-audio-3.0-tts-flash">Qwen TTS 3.0 Flash</option></select></label>
       <label class="field"><span>音色</span><select id="meoo-voice" aria-label="Meoo 音色"></select></label>
@@ -108,6 +112,7 @@
       <div class="card-inline-actions">
        <button id="check-meoo" type="button" class="mini-btn">检查登录与音色</button>
       </div>
+      </details>
      </div>
      <div class="status-row">
       <span id="meoo-lamp" class="status-lamp"></span>
@@ -123,7 +128,7 @@
        <span class="channel-desc">使用 macOS 自带声音 · 离线可用</span>
       </div>
       <span class="badge current-badge">当前使用</span>
-      <span class="badge idle-badge">可用</span>
+      <span class="badge idle-badge">未选择</span>
      </label>
      <p class="model-note">中文声音可在阅读播放台切换 · 朗读语速跟随右侧全局控制</p>
     </section>
@@ -142,31 +147,11 @@
      <div class="speed-ticks"><span>0.5×</span><span class="mid">1.0×</span><span>2.0×</span></div>
     </div>
 
-    <div class="divider"></div>
-
-    <div class="action-row">
-     <div class="action-copy">
-      <strong>缓存清理</strong>
-      <small id="cache-size">已缓存约 0 MB</small>
-     </div>
-     <button id="clear-cache" type="button" class="dark-btn">清空缓存</button>
-    </div>
-
-    <div class="divider"></div>
-
-    <div class="action-row">
-     <div class="action-copy">
-      <strong>删除密钥</strong>
-      <small>从本机移除已保存的 API 密钥</small>
-     </div>
-     <button id="clear-key" type="button" class="danger-btn">删除</button>
-    </div>
-
     <div class="spacer"></div>
 
     <div class="info-box">
      <img src="icons/info.svg" alt="">
-     <span>切换渠道会停止正在朗读的内容</span>
+     <span>暂停时切换声音会保持暂停，继续时从邻近段落开头朗读。</span>
     </div>
     <p id="status" role="status" aria-live="polite">密钥在本机加密保存，微信读书网页无法读取。</p>
    </aside>
@@ -175,7 +160,7 @@
 
  <section id="agent-pane" hidden>
   <form id="agent-form" class="agent-wrap">
-   <div class="section-head"><span class="section-label">正文自动排版</span><span class="section-count">LAYOUT AGENT</span></div>
+   <div class="settings-heading"><span class="section-count">TEXT FORMATTING</span><h1>正文整理</h1><p>自动整理识别结果，让朗读更连贯。</p></div>
    <section class="agent-card">
     <label class="agent-toggle"><input id="agent-enabled" type="checkbox"><span>启用正文 Agent</span></label>
     <p class="agent-description">点击朗读后自动识别、整理和播放，无需人工核对。未启用时使用本地无损排版。</p>
@@ -192,8 +177,21 @@
     <textarea id="agent-result" readonly aria-label="排版测试结果" hidden></textarea>
    </section>
   </form>
+  <div id="agent-fallback" class="agent-fallback" role="status" hidden><div><strong>正文 Agent 上次未完成</strong><p>最近一次整理已自动使用本地排版，朗读可以继续。</p></div><button id="agent-fallback-test" type="button">测试连接 ›</button></div>
   <p id="agent-status" role="status" aria-live="polite">仅自动整理断行和段落，所有正文从识别原文重建。</p>
  </section>
+ <section id="cache-pane" class="cache-pane" hidden>
+  <div class="settings-heading"><span class="section-count">STORAGE & MORE</span><h1>缓存与其他</h1><p>管理本机占用与已保存的信息。</p></div>
+  <div class="storage-summary"><span>本机缓存占用</span><strong id="cache-size">正在读取…</strong><small>音频与已保存正文的估算占用</small></div>
+  <div class="cache-card">
+   <div class="action-row"><div class="action-copy"><strong>缓存任务与空间上限</strong><small>查看、暂停或重试任务，并调整缓存上限</small></div><button id="open-cache-manager" type="button" class="text-action">查看任务 ›</button></div>
+   <div class="action-row"><div class="action-copy"><strong>清除全部缓存</strong><small>删除本机音频和正文，会停止当前朗读及缓存任务。</small></div><button id="clear-cache" type="button" class="text-action">清除缓存 ›</button></div>
+   <div class="action-row"><div class="action-copy"><strong>已保存的密钥</strong><small>选择要从本机移除的密钥或 Cookie。</small><label class="secret-choice">项目 <select id="clear-key-target"><option value="302">302 API Key</option><option value="breeze-api">Breeze 云端 API Key</option><option value="meoo">Meoo Cookie</option><option value="layout">正文 Agent API Key</option></select></label></div><button id="clear-key" type="button" class="text-action">删除所选 ›</button></div>
+   <div class="action-row"><div class="action-copy"><strong>版本</strong><small>微信读书朗读器</small></div><output id="app-version">正在读取…</output></div>
+  </div>
+  <p id="cache-status-message" role="status" aria-live="polite"></p>
+ </section>
+ </div></div>
 </main>
 <script src="settings.js"></script>
 </body></html>

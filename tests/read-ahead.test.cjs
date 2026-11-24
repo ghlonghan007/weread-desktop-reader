@@ -21,6 +21,7 @@ test('书籍末页正常结束，不点击不存在的下一页',async()=>{
  let clicked=0;const read=createReadAhead({open:async()=>({}),inspect:async()=>({status:'ready',text:'末页',url,nextFound:false}),advance:async()=>clicked++,close:()=>{},delay:async()=>{}});
  const pages=[];for await(const page of read({page:1,last:6,url,text:'末页'}))pages.push(page);assert.deepEqual(pages,[]);assert.equal(clicked,0);
 });
+test('后台目录遮挡时立即停止，不翻页或采集内容',async()=>{let clicked=0,closed=0;const read=createReadAhead({open:async()=>({}),inspect:async()=>({status:'obscured',url,text:'',nextFound:true}),advance:async()=>clicked++,close:()=>closed++,delay:async()=>{}});await assert.rejects(async()=>{for await(const page of read({page:1,last:6,url,text:'当前页'}))void page;},/目录遮挡/);assert.equal(clicked,0);assert.equal(closed,1);});
 test('仅实际结束事件解锁音频，旧回调及暂停不冒充完成',async()=>{
  const sent=[],player=new AudioPlayer(command=>sent.push(command));let ended=false;
  const playing=player.play(Buffer.from('audio'),{rate:1}).then(()=>ended=true);const id=sent[0].id;

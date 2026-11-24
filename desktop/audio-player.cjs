@@ -13,6 +13,7 @@ class AudioPlayer{
  complete(value){if(!value||typeof value!=='object')return;const {id,ok}=value,pending=this.pending;if(!pending||pending.id!==id)return;this.pending=null;ok===true?pending.resolve():pending.reject(new Error('音频播放失败，请重试。'));}
  pause(){this.paused=true;this.send({type:'pause',id:this.pending?.id});}
  resume(){this.paused=false;this.send({type:'resume',id:this.pending?.id});}
+ setRate(rate){if(!Number.isFinite(rate)||rate<.5||rate>2)throw new Error('语速设置无效。');if(this.pending)this.send({type:'rate',id:this.pending.id,rate});}
  interrupt(){if(this.pending){const pending=this.pending;this.pending=null;pending.reject(new DOMException('已取消','AbortError'));}this.send({type:'stop'});}
  stop(){this.interrupt();this.paused=false;}
 }

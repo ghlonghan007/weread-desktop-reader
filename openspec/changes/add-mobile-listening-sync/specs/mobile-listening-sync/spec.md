@@ -1,0 +1,49 @@
+## ADDED Requirements
+
+### Requirement: Desktop publishes selected cached content
+桌面 SHALL 在用户手动确认后向配置的 HTTPS 服务同步选定书籍的已整理正文及当前音色的已有音频，并返回该书的续读地址和二维码。
+
+#### Scenario: Publish from cached book details
+- **WHEN** 用户在缓存详情选择「手机继续读」并提交服务地址及有效密钥
+- **THEN** 桌面上传选定书籍可用的缓存内容，服务验证音频和清单后提供可访问的续读地址。
+
+#### Scenario: Handoff from paused playback
+- **WHEN** 用户在已暂停且可访问的当前听书页确认同步
+- **THEN** 桌面将当前页和段作为手机起点，并在有音频时交接可用的段内时间。
+
+#### Scenario: Audio has not yet been generated
+- **WHEN** 本次清单包含未生成音频的段落
+- **THEN** 手机仍可阅读正文，并提示该段没有音频。
+
+### Requirement: Book-scoped reader access
+服务 MUST 通过独立的上传密钥授权管理操作，并仅向持有该书有效签名链接的读者开放书籍会话、已同步音频和续读位置。
+
+#### Scenario: Open a valid book link
+- **WHEN** 手机打开有效的单书续读链接
+- **THEN** 网页显示该书的同步正文和可用音频，用户可按页、章和段定位并通过浏览器播放。
+
+#### Scenario: Missing or invalid credentials
+- **WHEN** 读者链接无效、请求其他书籍或以读者身份操作管理接口
+- **THEN** 服务拒绝访问受保护的资源。
+
+### Requirement: One continuous audio stream
+服务 MUST 为同步清单中从起点可连续播放的缓存段合成一条标准音频流，并支持浏览器字节范围读取。
+
+#### Scenario: Continue listening across cached segments
+- **WHEN** 手机在已经同步的连续缓存音频范围内点播放、拖动或选择段落
+- **THEN** 单个媒体源连续播放并定位到这条流中的时间，续读进度仍可按正文页段保存
+
+#### Scenario: The synchronized audio has a gap
+- **WHEN** 音频流到达首个未缓存的段落
+- **THEN** 播放在连续音频边界结束，网页仍可阅读后续同步正文
+
+### Requirement: Server saves mobile listening position
+手机网页 SHALL 记录选中的页、段和段内时间，并将当前清单版本的位置保存到同步服务。
+
+#### Scenario: Reopen a compatible book session
+- **WHEN** 用户再次打开已保存过进度的续读链接，且目标页段在当前清单可识别
+- **THEN** 网页加载服务上保存的页段和可用的段内时间。
+
+#### Scenario: Desktop handoff supersedes an open session
+- **WHEN** 手机使用旧清单版本保存进度，而桌面已经发起新的交接
+- **THEN** 服务拒绝旧版更新，网页提示重新加载以取得最新版本和位置。

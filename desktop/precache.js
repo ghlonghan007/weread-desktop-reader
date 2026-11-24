@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let state=null,currentBook=null,busy=false;
+let state=null,currentBook=null,busy=false,taskFilter='all',urlEdited=false;
 
 function formatGB(bytes){
  const gb=(bytes||0)/(1024*1024*1024);
@@ -24,7 +24,8 @@ async function call(payload){
  const result=await window.precache.request(payload);
  if(result&&result.ok===false){
   if(result.code==='CLOUD_FEE_CONFIRM_REQUIRED'){
-   const ok=typeof window.confirm==='function'?window.confirm('云端语音按用量扣费：预缓存会提前合成语音并计费，是否确认启用云端预缓存？'):true;
+   if(payload.confirmCloudFee===true)throw new Error(result.error||'云端预缓存未获授权，请检查设置。');
+   const ok=typeof window.confirm==='function'&&window.confirm('云端语音按用量扣费：预缓存会提前合成语音并计费，是否确认启用云端预缓存？');
    if(ok)return call({...payload,confirmCloudFee:true});
    return null;
   }
@@ -44,15 +45,17 @@ async function run(task){
 function render(value){
  if(!value)return;
  state=value;
- if(Object.hasOwn(value,'currentBook')&&value.currentBook){
-  currentBook=value.currentBook;
-  if(!$('task-url').value)$('task-url').value=currentBook.url;
+ if(Object.hasOwn(value,'currentBook')){
+  const prevUrl=currentBook?.url||'';
+  currentBook=value.currentBook||null;
+  const input=$('task-url');
+  if(input&&currentBook?.url&&(!input.value||(!urlEdited&&input.value===prevUrl))){input.value=currentBook.url;urlEdited=false;}
  }
 
  const st=value.storage||{audioBytes:0,textBytes:0,usedBytes:0,capBytes:5*1024*1024*1024,freeBytes:5*1024*1024*1024};
  const capGB=value.settings?.capGB||5;
- const usedGB=(st.usedBytes/(1024*1024*1024)).toFixed(1);
- $('meter-value').textContent=`${usedGB} GB / ${capGB} GB`;
+ const usedText=formatGB(st.usedBytes);
+ $('meter-value').textContent=`${usedText} / ${capGB} GB`;
  const audioPct=Math.min(100,(st.audioBytes/Math.max(1,st.capBytes))*100);
  const textPct=Math.min(100-audioPct,(st.textBytes/Math.max(1,st.capBytes))*100);
  $('seg-audio').style.width=audioPct.toFixed(2)+'%';
@@ -60,7 +63,7 @@ function render(value){
  $('legend-audio').textContent=`语音 ${formatGB(st.audioBytes)}`;
  $('legend-text').textContent=`文字 ${formatGB(st.textBytes)}`;
  $('legend-free').textContent=`剩余 ${formatGB(st.freeBytes)}`;
- $('bar-summary').textContent=`缓存 ${usedGB}/${capGB} GB`;
+ $('bar-summary').textContent=`缓存 ${usedText} / ${capGB} GB`;
 
  const wifiOn=value.settings?.wifiOnly!==false;
  $('sw-wifi').classList.toggle('on',wifiOn);
@@ -75,9 +78,15 @@ function render(value){
  $('cap-up').disabled=capGB>=10;
 
  const tasks=value.tasks||[];
+ const matchesFilter=task=>taskFilter==='all'||(taskFilter==='active'?['downloading','queued'].includes(task.status):task.status===taskFilter);
+ const visibleTasks=tasks.filter(matchesFilter);
+ for(const button of document.querySelectorAll('.task-filters button'))button.setAttribute('aria-pressed',String(button.dataset.filter===taskFilter));
+ const activeCount=tasks.filter(t=>['downloading','queued'].includes(t.status)).length,pausedCount=tasks.filter(t=>t.status==='paused').length,failedCount=tasks.filter(t=>t.status==='failed').length;
+ $('task-summary').textContent=`${activeCount} 进行中 · ${pausedCount} 已暂停 · ${failedCount} 失败`;
  const list=$('tasks-list');
  list.replaceChildren();
- $('empty-tasks').hidden=tasks.length>0;
+ $('empty-tasks').hidden=visibleTasks.length>0;
+ $('empty-tasks').textContent=tasks.length?'这个分类暂无任务。':'暂无预缓存任务 · 展开下方新建任务，或在书架与阅读页点击“缓存”。';
 
  const hasRunning=tasks.some(t=>['downloading','queued'].includes(t.status));
  const hasPaused=tasks.some(t=>t.status==='paused');
@@ -85,7 +94,7 @@ function render(value){
  $('pause-all').disabled=!hasRunning;
  $('resume-all').hidden=!hasPaused;
 
- for(const t of tasks){
+ for(const t of visibleTasks){
   const row=document.createElement('div');
   row.className='task-row';
   row.setAttribute('role','listitem');
@@ -110,33 +119,46 @@ function render(value){
   const sub=document.createElement('div');
   sub.className='task-sub';
 
+  const audioStage=t.progressKnown===true
+   ?`音频 ${t.segmentsDone||0}/${t.segmentsTotal||0} 段已就绪`
+   :`音频已就绪 ${t.segmentsDone||0} 段 · 总段数待确认`;
+  const pageStage=`已整理 ${t.pagesFormatted||0} 页 · 音频完成 ${t.pagesDone||0} 页`;
   if(t.status==='downloading'){
-   const textStage=t.crawling?`文字整理中 (${t.pagesFormatted||0} 页)`:`文字已整理 ${t.pagesFormatted||t.pagesTotal||0} 页`;
-   const audioStage=`语音合成 (${t.segmentsDone}/${t.segmentsTotal||'?'} 段)`;
-   const rateStr=t.bps>0?`${(t.bps/1024/1024).toFixed(1)} MB/S`:'并行准备中';
-   const etaStr=formatETA(t.etaSeconds);
-   sub.textContent=[t.scopeText,textStage,audioStage,rateStr,etaStr].filter(Boolean).join(' · ');
+   const etaStr=t.progressKnown===true?formatETA(t.etaSeconds):'';
+   const stage=t.crawling?'正在读取后续书页':t.engine==='breeze'&&(t.segmentsDone||0)===0?'正在准备 Breeze 音频':'';
+   sub.textContent=[t.scopeText,pageStage,audioStage,stage,etaStr].filter(Boolean).join(' · ');
   }else if(t.status==='queued'){
    sub.textContent=`${t.scopeText} · 等待中 · ${t.voiceLabel||t.engine}`;
   }else if(t.status==='paused'){
-   sub.textContent=`${t.scopeText} · 已暂停 · 文字 ${t.pagesFormatted||t.pagesDone||0} 页 · 语音 ${t.segmentsDone}/${t.segmentsTotal||0} 段`;
+   sub.textContent=[t.scopeText,'已暂停',pageStage,audioStage].join(' · ');
   }else if(t.status==='completed'){
-   sub.textContent=`${t.scopeText} · 正文已排版 (${t.pagesTotal||t.pagesDone||1} 页) · 语音 ${formatMB(t.audioBytes)} · 可离线朗读`;
+   sub.textContent=`${t.scopeText} · 音频完成 ${t.pagesDone||0} 页 · ${formatMB(t.audioBytes)}`;
   }else{
-   sub.textContent=`${t.scopeText} · 已停止 — 见原因`;
+   const reason=typeof t.error==='string'&&t.error.trim()?t.error.trim().slice(0,500):'失败原因暂不可用';
+   sub.textContent=`${t.scopeText||'缓存任务'} · 已停止 — ${reason}`;
   }
   identity.append(title,sub);
   row.append(identity);
 
-  if(t.status==='downloading'||(t.status==='paused'&&t.progress>0)){
+  if(['downloading','paused'].includes(t.status)&&t.progressKnown===true&&Number.isFinite(t.progress)){
    const track=document.createElement('div');track.className='task-track';
-   const fill=document.createElement('div');fill.className='task-track-fill';fill.style.width=t.progress+'%';
+   const fill=document.createElement('div');fill.className='task-track-fill';const progress=Number.isFinite(t.progress)?Math.max(0,Math.min(100,t.progress)):0;fill.style.width=progress+'%';
    track.append(fill);
-   const pct=document.createElement('span');pct.className='task-pct';pct.textContent=t.progress+'%';
+   const pct=document.createElement('span');pct.className='task-pct';pct.textContent=progress+'%';pct.title='按已就绪音频段数计算';
    row.append(track,pct);
-  }else if(t.status==='queued'||t.status==='paused'){
-   const q=document.createElement('span');q.className='task-queue-tag';q.textContent=t.status==='paused'?'已暂停':'排队';
+  }else if(['queued','paused','downloading'].includes(t.status)){
+   const q=document.createElement('span');q.className='task-queue-tag';q.textContent=t.status==='paused'?'已暂停':t.status==='queued'?'排队':'准备中';
    row.append(q);
+  }
+
+  if(['downloading','paused','failed'].includes(t.status)&&t.segmentsDone>0){
+   const playBtn=document.createElement('button');
+   playBtn.type='button';
+   playBtn.className='play-badge';
+   playBtn.textContent='播放已缓存';
+   playBtn.title='播放本机已有的音频，缓存任务继续运行';
+   playBtn.onclick=()=>run(()=>call({action:'play-cached',id:t.id}));
+   row.append(playBtn);
   }
 
   if(t.status==='downloading'){
@@ -161,7 +183,7 @@ function render(value){
   }else if(t.status==='completed'){
    const playBtn=document.createElement('button');playBtn.type='button';playBtn.className='play-badge';
    const pImg=document.createElement('img');pImg.src='icons/play.svg';pImg.alt='';
-   const pTxt=document.createElement('span');pTxt.textContent='立即朗读';
+   const pTxt=document.createElement('span');pTxt.textContent='打开书籍';
    playBtn.append(pImg,pTxt);
    playBtn.onclick=()=>run(()=>call({action:'play',url:t.url}));
    const delBtn=document.createElement('button');delBtn.type='button';delBtn.className='icon-sq';delBtn.title='移除记录';
@@ -200,12 +222,15 @@ function render(value){
  }
 }
 
+$('task-url').oninput=()=>{urlEdited=Boolean($('task-url').value.trim())&&$('task-url').value.trim()!==(currentBook?.url||'');};
+
 $('enqueue-bar').onsubmit=event=>{
  event.preventDefault();
  const url=$('task-url').value.trim();
  if(!url){setStatus('请粘贴微信读书书页 HTTPS 链接后再加入队列。');return;}
  const [mode,countRaw]=($('task-scope').value||'chapter:1').split(':');
  const sameCurrent=currentBook&&currentBook.url===url;
+ urlEdited=false;
  return run(()=>call({
   action:'enqueue',
   url,
@@ -222,7 +247,16 @@ $('toggle-wifi').onclick=()=>run(()=>call({action:'settings',wifiOnly:state?.set
 $('toggle-next-chapter').onclick=()=>run(()=>call({action:'settings',autoNextChapter:state?.settings?.autoNextChapter===false}));
 $('cap-down').onclick=()=>run(()=>call({action:'settings',capStep:'down'}));
 $('cap-up').onclick=()=>run(()=>call({action:'settings',capStep:'up'}));
-$('clear-all').onclick=()=>run(()=>call({action:'clear'}));
+$('clear-all').onclick=()=>{if(!window.confirm('清空所有本地音频和正文缓存？当前朗读和预缓存任务会停止。'))return;return run(()=>call({action:'clear'}));};
+for(const button of document.querySelectorAll('.task-filters button'))button.onclick=()=>{taskFilter=button.dataset.filter;if(state)render(state);};
+$('close-window').onclick=()=>window.close();
+
+function closeAccountMenu(restoreFocus=false){$('account-menu').hidden=true;$('account').setAttribute('aria-expanded','false');if(restoreFocus)$('account').focus();}
+$('account').onclick=()=>{const menu=$('account-menu');menu.hidden=!menu.hidden;$('account').setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden)$('menu-speech').focus();};
+for(const [id,section] of [['menu-speech','speech'],['menu-layout','layout'],['menu-cache','cache']])$(id).onclick=async()=>{closeAccountMenu();try{if(!await window.precache.openSettings(section))setStatus('无法打开设置，请重试。');}catch{setStatus('无法打开设置，请重试。');}};
+$('menu-tasks').onclick=()=>closeAccountMenu(true);
+$('account-menu').onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();closeAccountMenu(true);}};
+document.addEventListener('click',event=>{if(!$('account-menu').hidden&&!$('account-menu').contains(event.target)&&!$('account').contains(event.target))closeAccountMenu();});
 
 window.precache.onState(render);
 void call({action:'get'}).then(res=>{if(res)render(res);}).catch(err=>setStatus(err.message));

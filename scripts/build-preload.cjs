@@ -7,11 +7,17 @@ write('reader-preload.cjs',`// Generated; native functions exist only in the iso
 const module=undefined;
 const nativeIPC=typeof require==='function'?require('electron').ipcRenderer:null;
 if(nativeIPC){
+ let catalogSnapshot=null;
  globalThis.WeReadNativeSpeech=request=>nativeIPC.invoke('reader:speech',request);
  globalThis.WeReadNativeLayout=request=>nativeIPC.invoke('reader:layout',request);
  globalThis.WeReadPublishPanel=state=>nativeIPC.send('reader:panel-state',state);
  nativeIPC.on('reader:panel-command',(_event,command)=>{void globalThis.WeReadApplyPanel?.(command);});
- nativeIPC.on('reader:speech-settings-changed',()=>globalThis.WeReadSpeechSettingsChanged?.());
+ nativeIPC.on('reader:speech-settings-changed',(_event,value)=>globalThis.WeReadSpeechSettingsChanged?.(value));
+ nativeIPC.on('reader:speech-settings-prepare',(_event,nonce)=>{let ready=false;try{if(typeof globalThis.WeReadPrepareSpeechSettingsChange==='function'){globalThis.WeReadPrepareSpeechSettingsChange();ready=true;}}finally{nativeIPC.send('reader:speech-settings-ready',{nonce,url:location.href,ready});}});
+ nativeIPC.on('reader:catalog-request',(_event,nonce)=>{let result={status:'unavailable',chapters:[]};try{if(globalThis.WeReadAdapter&&location.origin==='https://weread.qq.com'&&location.pathname.startsWith('/web/reader/'))result=globalThis.WeReadAdapter.catalog(document);}catch{}catalogSnapshot=result.status==='ready'?{token:nonce,url:location.href,result}:null;nativeIPC.send('reader:catalog-response',{nonce,url:location.href,result});});
+ nativeIPC.on('reader:chapter-check',(_event,request)=>{let ok=false;try{if(request&&catalogSnapshot&&request.token===catalogSnapshot.token&&catalogSnapshot.url===location.href&&Number.isSafeInteger(request.index))ok=Boolean(globalThis.WeReadAdapter?.chapterTarget(document,catalogSnapshot.result,request.index));}catch{}nativeIPC.send('reader:chapter-check-response',{nonce:request?.nonce,url:location.href,ok});});
+ nativeIPC.on('reader:chapter-jump',async(_event,request)=>{let result={ok:false,error:'目录已变化，请重新打开目录。'};try{if(request&&catalogSnapshot&&request.token===catalogSnapshot.token&&catalogSnapshot.url===location.href&&Number.isSafeInteger(request.index)&&typeof globalThis.WeReadJumpChapter==='function')result=await globalThis.WeReadJumpChapter(catalogSnapshot.result,request.index,request.nonce);}catch{}nativeIPC.send('reader:chapter-jump-response',{nonce:request?.nonce,url:location.href,result});});
+ nativeIPC.on('reader:chapter-abort',(_event,nonce)=>globalThis.WeReadAbortChapterJump?.(nonce));
  nativeIPC.on('reader:speech-stopped',()=>globalThis.WeReadSpeechStopped?.());
  globalThis.WeReadNativeOCR=async request=>{
   const captured=()=>{const panel=document.getElementById('weread-narration-probe');if(panel)panel.style.visibility='';};

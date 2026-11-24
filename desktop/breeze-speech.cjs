@@ -5,7 +5,7 @@ const {DEFAULT_ID,REFERENCE_TEXT,getVoice,voiceFromKey,publicVoices}=require('./
 const abort=()=>new DOMException('已取消','AbortError');
 function validWav(data){return Buffer.isBuffer(data)&&data.length>=46&&data.length<=8*1024*1024&&data.subarray(0,4).toString()==='RIFF'&&data.subarray(8,16).toString()==='WAVEfmt '&&data.readUInt32LE(4)===data.length-8&&data.readUInt16LE(20)===1&&data.readUInt16LE(22)===1&&data.readUInt32LE(24)===24000&&data.readUInt16LE(34)===16&&data.subarray(36,40).toString()==='data'&&data.readUInt32LE(40)===data.length-44;}
 class BreezeSpeech{
- constructor({file,workerPath,spawnImpl=spawn,timeoutMs=180000,killGraceMs=500,platform=process.platform,arch=process.arch,streamHash=STREAM_HASH,tempRoot=os.tmpdir(),status=()=>{}}){Object.assign(this,{file,workerPath,spawnImpl,timeoutMs,killGraceMs,platform,arch,streamHash,tempRoot,status});this.root='';this.voiceId=DEFAULT_ID;this.tail=Promise.resolve();this.epoch=0;this.active=null;this.disposed=false;this.lastMetrics=null;try{const saved=JSON.parse(fs.readFileSync(file,'utf8'));this.root=saved.root||'';this.voiceId=getVoice(saved.voiceId).id;}catch{}}
+ constructor({file,workerPath,spawnImpl=spawn,timeoutMs=180000,killGraceMs=500,idleMs=15000,platform=process.platform,arch=process.arch,streamHash=STREAM_HASH,tempRoot=os.tmpdir(),status=()=>{}}){Object.assign(this,{file,workerPath,spawnImpl,timeoutMs,killGraceMs,idleMs,platform,arch,streamHash,tempRoot,status});this.root='';this.voiceId=DEFAULT_ID;this.tail=Promise.resolve();this.epoch=0;this.active=null;this.disposed=false;this.lastMetrics=null;try{const saved=JSON.parse(fs.readFileSync(file,'utf8'));this.root=saved.root||'';this.voiceId=getVoice(saved.voiceId).id;}catch{}}
  paths(root=this.root){
   if(this.platform!=='darwin'||this.arch!=='arm64')throw new Error('本地 Breeze 暂只支持 Apple 芯片 Mac。');
   if(typeof root!=='string'||!path.isAbsolute(root)||root.length>4096||root.includes('\0'))throw new Error('请选择已安装的 Breeze 本地资源目录。');
@@ -14,7 +14,7 @@ class BreezeSpeech{
   return {python,stream,model};
  }
  voicePublic(){const {id,name,cacheVoice}=getVoice(this.voiceId);return {id,name,cacheVoice};}
- info(){const common={root:this.root,voiceId:this.voiceId,voiceName:getVoice(this.voiceId).name,voices:publicVoices()};try{this.paths();return {...common,ready:true,detail:'4bit 本地资源已就绪 · 固定参考音色 · 每段生成后卸载模型'};}catch(error){return {...common,ready:false,detail:error.message};}}
+ info(){const common={root:this.root,voiceId:this.voiceId,voiceName:getVoice(this.voiceId).name,voices:publicVoices()};try{this.paths();return {...common,ready:true,detail:'4bit 本地资源已就绪 · 固定参考音色 · 空闲后卸载模型'};}catch(error){return {...common,ready:false,detail:error.message};}}
  async configure(root,voiceId=this.voiceId){this.paths(root);const voice=getVoice(voiceId);await fsp.mkdir(path.dirname(this.file),{recursive:true,mode:0o700});const temp=this.file+'.'+randomUUID()+'.tmp';try{await fsp.writeFile(temp,JSON.stringify({root,voiceId:voice.id}),{mode:0o600});await fsp.rename(temp,this.file);this.root=root;this.voiceId=voice.id;}finally{await fsp.rm(temp,{force:true});}return this.info();}
  synthesize({text,voice,signal}){
   if(typeof text!=='string'||!text.trim()||[...text].length>120)return Promise.reject(new Error('Breeze 每段需为 1–120 个字符。'));
@@ -33,24 +33,80 @@ class BreezeSpeech{
   try{await fsp.writeFile(path.join(staging,'reference.wav'),data,{mode:0o600});await fsp.writeFile(path.join(staging,'reference.json'),JSON.stringify({voice:profile.cacheVoice,text:REFERENCE_TEXT,sha256:createHash('sha256').update(data).digest('hex')}),{mode:0o600});if(signal?.aborted)throw abort();await fsp.rename(path.join(staging,'reference.wav'),audio);await fsp.rename(path.join(staging,'reference.json'),manifest);}finally{await fsp.rm(staging,{recursive:true,force:true});}
   return {audio,text:REFERENCE_TEXT};
  }
+ async stopWorker(error){
+  const worker=this.active;
+  if(!worker)return;
+  clearTimeout(worker.idle);
+  if(!worker.stopping){
+   worker.stopping=error;
+   worker.child.kill('SIGTERM');
+   worker.killer=setTimeout(()=>worker.child.kill('SIGKILL'),this.killGraceMs);
+  }
+  await worker.closed;
+ }
+ async requestWorker(python,request,signal){
+  const epoch=this.epoch;
+  if(this.active&&(this.active.root!==this.root||this.active.stopping))await this.stopWorker(abort());
+  if(signal?.aborted||this.disposed||epoch!==this.epoch)throw abort();
+  if(!this.active){
+   const env={PATH:process.env.PATH||'/usr/bin:/bin',HOME:process.env.HOME||'',TMPDIR:this.tempRoot,LANG:'en_US.UTF-8',HF_HUB_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',TRANSFORMERS_OFFLINE:'1',PYTHONNOUSERSITE:'1',TOKENIZERS_PARALLELISM:'false'};
+   const child=this.spawnImpl(python,['-u',this.workerPath,'--runtime',this.root],{shell:false,stdio:['pipe','pipe','ignore'],env});
+   const worker={child,root:this.root,buffer:''};
+   this.active=worker;
+   worker.closed=new Promise(resolve=>child.once('close',()=>{
+    clearTimeout(worker.idle);
+    clearTimeout(worker.killer);
+    if(this.active===worker)this.active=null;
+    worker.finish?.(worker.stopping||new Error('Breeze 本地合成失败，请检查环境后重试。'));
+    resolve();
+   }));
+   const invalid=()=>{if(this.active===worker)void this.stopWorker(new Error('Breeze 本地音频响应无效。'));};
+   child.on('error',invalid);
+   child.stdin.on('error',invalid);
+   child.stdout.on('data',chunk=>{
+    if(worker.stopping)return;
+    worker.buffer+=chunk.toString();
+    if(worker.buffer.length>4096)return invalid();
+    if(!worker.buffer.includes('\n'))return;
+    try{
+     const metrics=JSON.parse(worker.buffer.trim());
+     worker.buffer='';
+     if(!worker.finish||!Number.isFinite(metrics.audioSeconds)||metrics.audioSeconds<=0||!Number.isFinite(metrics.sampleRate))return invalid();
+     worker.finish(null,metrics);
+    }catch{invalid();}
+   });
+  }
+  const worker=this.active;
+  clearTimeout(worker.idle);
+  return new Promise((resolve,reject)=>{
+   const cancel=()=>void this.stopWorker(abort());
+   const timer=setTimeout(()=>void this.stopWorker(new Error('Breeze 本地合成超时，已卸载模型。')),this.timeoutMs);
+   worker.finish=(error,metrics)=>{
+    worker.finish=null;
+    clearTimeout(timer);
+    signal?.removeEventListener('abort',cancel);
+    if(error)return reject(error);
+    worker.idle=setTimeout(()=>void this.stopWorker(abort()),this.idleMs);
+    worker.idle.unref();
+    resolve(metrics);
+   };
+   signal?.addEventListener('abort',cancel,{once:true});
+   if(signal?.aborted)cancel();
+   else worker.child.stdin.write(JSON.stringify(request)+'\n');
+  });
+ }
  async generate(text,profile,signal,reference){
   const {python}=this.paths(),dir=await fsp.mkdtemp(path.join(this.tempRoot,'breeze-job-')),output=path.join(dir,'audio.wav');await fsp.chmod(dir,0o700);
   try{
-   if(signal?.aborted)throw abort();this.status('本地 Breeze：正在加载并生成当前语音段，完成后自动卸载模型…');
-   const env={PATH:process.env.PATH||'/usr/bin:/bin',HOME:process.env.HOME||'',TMPDIR:this.tempRoot,LANG:'en_US.UTF-8',HF_HUB_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',TRANSFORMERS_OFFLINE:'1',PYTHONNOUSERSITE:'1',TOKENIZERS_PARALLELISM:'false'};
-   const metrics=await new Promise((resolve,reject)=>{
-    let child,timer,killer,reason=null,metadata='',done=false;
-    const stop=error=>{if(done)return;reason=reason||error;child?.kill('SIGTERM');if(!killer)killer=setTimeout(()=>child?.kill('SIGKILL'),this.killGraceMs);};
-    const cancel=()=>stop(abort());
-    const finish=code=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(killer);signal?.removeEventListener('abort',cancel);if(this.active?.child===child)this.active=null;if(reason)return reject(reason);if(code!==0)return reject(new Error('Breeze 本地合成失败，请检查环境后重试。'));try{const value=JSON.parse(metadata);if(!Number.isFinite(value.audioSeconds)||value.audioSeconds<=0||!Number.isFinite(value.sampleRate))throw new Error();resolve(value);}catch{reject(new Error('Breeze 本地音频响应无效。'));}};
-    try{child=this.spawnImpl(python,['-u',this.workerPath,'--runtime',this.root,'--output',output],{shell:false,stdio:['pipe','pipe','ignore'],env});this.active={child,stop};child.on('error',()=>{reason=new Error('Breeze Python 无法启动，请检查本地环境。');finish(null);});child.on('close',finish);child.stdout.on('data',chunk=>{if(metadata.length+chunk.length>4096)stop(new Error('Breeze 本地音频响应无效。'));else metadata+=chunk.toString();});child.stdin.on('error',()=>stop(new Error('Breeze 本地请求未完成。')));signal?.addEventListener('abort',cancel,{once:true});timer=setTimeout(()=>stop(new Error('Breeze 本地合成超时，已卸载模型。')),this.timeoutMs);if(signal?.aborted)cancel();else child.stdin.end(JSON.stringify({text,instruct:profile.instruct,seed:profile.seed,...(reference?{reference}:{})}));}catch{finish(null);}
-   });
+   if(signal?.aborted)throw abort();
+   this.status('本地 Breeze：正在生成当前语音段…');
+   const metrics=await this.requestWorker(python,{output,text,instruct:profile.instruct,seed:profile.seed,...(reference?{reference}:{})},signal);
    if(signal?.aborted)throw abort();const st=await fsp.lstat(output).catch(()=>null);if(!st?.isFile()||st.isSymbolicLink()||st.size<46||st.size>8*1024*1024)throw new Error('Breeze WAV 音频无效或过大。');const data=await fsp.readFile(output);
    if(!validWav(data))throw new Error('Breeze WAV 音频格式无效。');
-   this.lastMetrics=Object.fromEntries(['audioSeconds','sampleRate','generationSeconds','loadSeconds','peakRssMiB','mlxPeakMiB'].filter(k=>Number.isFinite(metrics[k])).map(k=>[k,metrics[k]]));this.status('本地 Breeze：本段音频已生成，模型已卸载。');return data;
-  }catch(error){this.status(error.name==='AbortError'?'本地 Breeze：已停止生成，模型已卸载。':'本地 Breeze：生成未完成，模型已卸载。');throw error;}finally{await fsp.rm(dir,{recursive:true,force:true});}
+   this.lastMetrics=Object.fromEntries(['audioSeconds','sampleRate','generationSeconds','loadSeconds','peakRssMiB','mlxPeakMiB'].filter(k=>Number.isFinite(metrics[k])).map(k=>[k,metrics[k]]));this.status('本地 Breeze：本段音频已生成。');return data;
+  }catch(error){await this.stopWorker(error);this.status(error.name==='AbortError'?'本地 Breeze：已停止生成，模型已卸载。':'本地 Breeze：生成未完成，模型已卸载。');throw error;}finally{await fsp.rm(dir,{recursive:true,force:true});}
  }
- cancel(){this.epoch++;this.active?.stop(abort());}
+ cancel(){this.epoch++;void this.stopWorker(abort());}
  dispose(){this.disposed=true;this.cancel();this.active?.child.kill('SIGKILL');}
 }
 module.exports={BreezeSpeech};

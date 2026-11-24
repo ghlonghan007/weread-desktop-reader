@@ -1,0 +1,179 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const {parseHTML}=require('linkedom');
+
+const key='A'.repeat(43);
+const manifest={
+ id:'sample-session',
+ title:'测试书',
+ pages:[
+  {chapter:'起章',segments:[{text:'第一段',ready:true,duration:8},{text:'<img src=untrusted>第二段',ready:true,duration:10}]},
+  {chapter:'续章',segments:[{text:'第三段',ready:true,duration:6},{text:'第四段',ready:false,duration:null},{text:'第五段',ready:true,duration:3}]}
+ ],
+ stream:{duration:24,cues:[{page:0,segment:0,start:0,duration:8},{page:0,segment:1,start:8,duration:10},{page:1,segment:0,start:18,duration:6}]},
+ start:{page:0,segment:1,time:5}
+};
+
+async function mobilePage({session=manifest,status=200,storage=new Map(),hash='#key='+key,progressStatuses=[]}={}){
+ const {document,Event}=parseHTML(fs.readFileSync('desktop/mobile-listen.html','utf8'));
+ const requests=[];
+ const audio=document.getElementById('audio');
+ let playCount=0,loadCount=0;
+ Object.assign(audio,{
+  currentTime:0,duration:24,paused:true,
+  load(){loadCount++;},
+  pause(){this.paused=true;},
+  play(){this.paused=false;playCount++;return Promise.resolve();}
+ });
+ const localStorage={
+  getItem:name=>storage.get(name)??null,
+  setItem:(name,value)=>storage.set(name,value)
+ };
+ vm.runInNewContext(fs.readFileSync('desktop/mobile-listen.js','utf8'),{
+  document,location:{hash},URLSearchParams,
+  window:{localStorage,addEventListener(){}},
+  fetch:async(url,options)=>{
+   requests.push({url,options});
+   if(url==='/api/progress'){
+    const status=progressStatuses.shift()??200;
+    return {ok:status===200,status,json:async()=>({progress:{...JSON.parse(options.body),updatedAt:200}})};
+   }
+   return {ok:status===200,status,json:async()=>session};
+  }
+ });
+ await new Promise(resolve=>setImmediate(resolve));
+ return {document,audio,requests,storage,Event,plays:()=>playCount,loads:()=>loadCount};
+}
+
+test('手机从桌面位置打开一个音频流，连续跨页播放并在未缓存段落停下',async()=>{
+ const {document:d,audio,requests,Event,plays,loads}=await mobilePage();
+ assert.equal(requests[0].url,'/api/session');
+ assert.equal(requests[0].options.headers.Authorization,'Bearer '+key);
+ assert.equal(d.getElementById('book-title').textContent,'测试书');
+ assert.equal(d.querySelector('#segments img'),null);
+ assert.equal(d.querySelector('#segments [aria-current="true"]').textContent,'<img src=untrusted>第二段');
+ const src='/api/stream?key='+key;
+ assert.equal(audio.getAttribute('src'),src);
+ audio.dispatchEvent(new Event('loadedmetadata'));
+ assert.equal(audio.currentTime,13);
+ assert.equal(plays(),0);
+ const initialLoads=loads();
+ d.querySelector('#segments [aria-current="true"]').onclick();
+ assert.equal(plays(),1);
+ assert.equal(audio.currentTime,8);
+ audio.currentTime=19;
+ audio.dispatchEvent(new Event('timeupdate'));
+ assert.match(d.getElementById('chapter-title').textContent,/续章/);
+ assert.equal(d.querySelector('#segments [aria-current="true"]').textContent,'第三段');
+ assert.equal(plays(),1);
+ audio.currentTime=24;
+ audio.paused=true;
+ audio.dispatchEvent(new Event('ended'));
+ assert.equal(d.querySelector('#segments [aria-current="true"]').textContent,'第四段');
+ assert.match(d.getElementById('playback-status').textContent,/音频/);
+ d.getElementById('next-segment').onclick();
+ assert.equal(d.querySelector('#segments [aria-current="true"]').textContent,'第五段');
+ assert.equal(d.getElementById('audio-toggle').disabled,true);
+ assert.equal(audio.getAttribute('src'),src);
+ assert.equal(loads(),initialLoads);
+ assert.equal(plays(),1);
+});
+
+test('手机联网后补传未同步位置，若另一设备已保存更新位置则采用服务器进度',async()=>{
+ const session={...manifest,sync:true,revision:'book-edition',progress:{page:0,segment:0,time:2,updatedAt:100}};
+ const offline=await mobilePage({session,progressStatuses:[503]});
+ offline.document.getElementById('next-page').onclick();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(offline.document.getElementById('sync-status').textContent,/重试/);
+ const pending=new Map(offline.storage);
+
+ const sameRemote=await mobilePage({session,storage:offline.storage});
+ assert.match(sameRemote.document.getElementById('chapter-title').textContent,/续章/);
+ assert.deepEqual(JSON.parse(sameRemote.requests[1].options.body),{page:1,segment:0,time:0,revision:'book-edition'});
+
+ const newerRemote=await mobilePage({session:{...session,progress:{...session.progress,segment:1,updatedAt:150}},storage:pending});
+ assert.match(newerRemote.document.getElementById('chapter-title').textContent,/起章/);
+ assert.equal(newerRemote.audio.getAttribute('src'),'/api/stream?key='+key+'&revision=book-edition');
+ assert.equal(newerRemote.requests.length,1);
+});
+
+test('手机听读位置只在对应分享会话恢复，失效链接不显示正文或音频',async()=>{
+ const first=await mobilePage();
+ first.document.getElementById('next-page').onclick();
+ assert.match(first.document.getElementById('chapter-title').textContent,/续章/);
+ const resumed=await mobilePage({storage:first.storage});
+ assert.match(resumed.document.getElementById('chapter-title').textContent,/续章/);
+ const separate=await mobilePage({storage:first.storage,session:{...manifest,id:'another-session'}});
+ assert.match(separate.document.getElementById('chapter-title').textContent,/起章/);
+ const expired=await mobilePage({status:410});
+ assert.equal(expired.document.getElementById('reader').hidden,true);
+ assert.equal(expired.audio.hasAttribute('src'),false);
+ assert.match(expired.document.getElementById('session-message').textContent,/已结束|失效/);
+ const missing=await mobilePage({hash:''});
+ assert.equal(missing.requests.length,0);
+ assert.match(missing.document.getElementById('session-message').textContent,/桌面端/);
+});
+
+test('手机优先恢复跨设备进度，保存位置时缺省不发送正文或密钥',async()=>{
+ const session={...manifest,sync:true,revision:'book-edition',progress:{page:1,segment:0,time:3}};
+ const storage=new Map([['weread-mobile:sample-session:book-edition',JSON.stringify({page:0,segment:0,time:2})]]);
+ const signedKey='book1234.'+key;
+ const {document:d,audio,requests,Event}=await mobilePage({
+  session,storage,hash:'#key='+signedKey,progressStatuses:[200,409]
+ });
+ assert.match(d.getElementById('chapter-title').textContent,/续章/);
+ assert.equal(audio.getAttribute('src'),'/api/stream?key='+signedKey+'&revision=book-edition');
+ audio.dispatchEvent(new Event('loadedmetadata'));
+ assert.equal(audio.currentTime,21);
+ assert.equal(requests.length,1);
+ audio.currentTime=22;
+ audio.dispatchEvent(new Event('pause'));
+ await new Promise(resolve=>setImmediate(resolve));
+ const first=requests[1];
+ assert.equal(first.url,'/api/progress');
+ assert.equal(first.options.headers.Authorization,'Bearer '+signedKey);
+ assert.equal(first.options.method,'POST');
+ assert.deepEqual(JSON.parse(first.options.body),{page:1,segment:0,time:4,revision:'book-edition'});
+ d.getElementById('previous-page').onclick();
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.match(d.getElementById('sync-status').textContent,/加载新版/);
+ assert.equal(d.getElementById('reload-publication').hidden,false);
+ d.getElementById('next-page').onclick();
+ assert.equal(requests.filter(item=>item.url==='/api/progress').length,2);
+});
+
+test('同一播放进度条覆盖整条流，可拖回前文并更新选中的段落', async () => {
+ const {document, audio, Event, plays}=await mobilePage();
+ const controls=document.getElementById('audio-controls');
+ const toggle=document.getElementById('audio-toggle');
+ const seek=document.getElementById('audio-seek');
+ assert.equal(audio.hasAttribute('controls'),false);
+ assert.equal(controls.hidden,false);
+ audio.dispatchEvent(new Event('loadedmetadata'));
+ assert.equal(Number(seek.value),13);
+ assert.equal(Number(seek.max),24);
+ await toggle.onclick();
+ audio.dispatchEvent(new Event('play'));
+ assert.equal(plays(),1);
+ assert.equal(toggle.textContent,'暂停');
+ seek.value='7';
+ seek.dispatchEvent(new Event('change'));
+ assert.equal(audio.currentTime,7);
+ assert.equal(document.querySelector('#segments [aria-current="true"]').textContent,'第一段');
+ await toggle.onclick();
+ audio.dispatchEvent(new Event('pause'));
+ assert.equal(toggle.textContent,'播放');
+ assert.equal(controls.hidden,false);
+});
+
+test('没有连续流的旧版缓存仍可读，并提示重新同步音频', async () => {
+ const {document,audio,requests}=await mobilePage({session:{...manifest,stream:null}});
+ assert.equal(document.getElementById('reader').hidden,false);
+ assert.equal(document.getElementById('audio-controls').hidden,true);
+ assert.equal(audio.hasAttribute('src'),false);
+ assert.match(document.getElementById('playback-status').textContent,/重新同步/);
+ assert.equal(requests.length,1);
+});

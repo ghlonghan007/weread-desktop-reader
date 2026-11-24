@@ -2,11 +2,11 @@
 
 在电脑上登录微信读书，朗读账号可访问的书籍，读完自动翻页续读。
 
-当前 Mac 0.0.14 提供 Electron 桌面版：打开书后点击“朗读”，自动识别、排版、播放与翻页，后台同时准备后5页；已有缓存直接复用，默认不等六页全部合成。主按钮兼作暂停/继续，另有停止。书页默认50%，朗读时固定50%并锁住页面手动操作，停止或错误后解锁。
+当前 Mac 0.0.15 开发版提供浅色简洁听书界面：书架分为“最近阅读”和“已缓存”，提供粘贴书籍链接、打开官方书架与缓存任务入口，点击书籍可进入书籍详情查看目录、添加后台预缓存或安全清理本机缓存。打开书后点击“朗读”，自动识别、排版、播放与翻页，播放中保持极简（仅呈现同步正文、暂停悬浮按钮、本页时间轴与滚动窗口缓存状态），暂停后展开控制与设置，停止或点击顶部“书籍详情”后解锁。
 
-新增歌词式听书界面：本地 Breeze、Breeze API 和 302 朗读时显示同步正文，当前音频段落高亮并自动滚动；点击文字跳播，未生成段落优先排队。手动浏览时暂停跟随，可点击“回到当前朗读”。底部保留进度、暂停/继续和倍速；停止后恢复官方书页。当前按真实合成段落同步，不是逐字或逐句时间对齐。
+新增能力覆盖：本地 Breeze（21 款声音预设）、系统语音在暂停态直接快捷切换音色并保持暂停；三档朗读字号偏好持久化；手动滚动浏览保护与“回到当前朗读”；官方目录只读层级展示、本地历史目录快照恢复与已缓存章节精确链接直达；设置三分区（声音、正文整理、缓存与其他）与正文 Agent 自动降级提示。当前按真实合成段落同步，不虚构未确认的进度与跳转。
 
-语音支持系统声音、302 豆包/Gemini、Breeze 官方云端 API，以及本地 Breeze 4bit。Breeze云端使用独立加密密钥和固定voice_id；本地提供21款声音风格（含“素心雅韵”），按需建立固定参考音频，跨段复用，每段生成后退出模型进程。正文 Agent 支持自定义 OpenAI 兼容 Base URL、模型和独立密钥。界面显示真实已读取页、音频完成页/段和本页进度；本地合成慢于播放时仍会等待，不能承诺无缝或长时间连读。
+语音支持系统声音、302 豆包/Gemini、Breeze 官方云端 API，以及本地 Breeze 4bit。Breeze云端使用独立加密密钥和固定voice_id；本地提供21款声音风格（含“素心雅韵”），按需建立固定参考音频，跨段复用；连续合成共用一个模型进程，空闲 15 秒后退出。正文 Agent 支持自定义 OpenAI 兼容 Base URL、模型和独立密钥。界面显示真实已读取页、音频完成页/段和本页进度；本地合成慢于播放时仍会等待，不能承诺无缝或长时间连读。
 
 ## 使用桌面版
 
@@ -49,14 +49,13 @@ npm start
 
 ## OpenSpec
 
-当前新增 `fix-continuous-breeze-reading`：固定参考、默认50%锁定、一键听读、后台缓存和Breeze云端；`add-breeze-voice-presets`：原20款目录由本轮扩充为21款；`add-page-playback-progress`：本页音频时间轴与缓存拖动。
+当前变更：`add-simple-listening-interface`（浅色简洁听书界面、书架与详情管理、本地/云端暂停切音、按书/章清理与目录快照）；此前 `fix-continuous-breeze-reading`、`add-breeze-voice-presets`、`add-page-playback-progress`、`integrate-local-breeze`、`improve-reader-density`、`add-configurable-layout-agent`、`apply-light-reader-interface` 与 `add-low-memory-audio-cache` 均已合并，实际验证边界及未完成账号验收项详见 `design-qa.md`。
 
-当前变更：`integrate-local-breeze`（本地语音接入）；`improve-reader-density`（正文缩放及实际 Agent 验证）；`add-configurable-layout-agent`（自动排版及一键朗读）已完成；浅色界面变更为 `apply-light-reader-interface`。302 与缓存变更为 `add-low-memory-audio-cache`：本轮实际十页读取及 Breeze 补至第10页、缓存复用已通过；真实账号权限边界、长期跨章及同口径内存验收仍保留待办。
-
-- [提案](openspec/changes/desktop-read-aloud-mvp/proposal.md)
-- [设计](openspec/changes/desktop-read-aloud-mvp/design.md)
-- [任务](openspec/changes/desktop-read-aloud-mvp/tasks.md)
+- [简洁听书界面提案](openspec/changes/add-simple-listening-interface/proposal.md)
+- [简洁听书界面设计](openspec/changes/add-simple-listening-interface/design.md)
+- [简洁听书界面任务](openspec/changes/add-simple-listening-interface/tasks.md)
+- [桌面朗读 MVP 提案](openspec/changes/desktop-read-aloud-mvp/proposal.md)
 - [可行性及验证范围](docs/feasibility-status.md)
 - [浏览器扩展说明](docs/probe-guide.md)
 
-校验：`openspec validate desktop-read-aloud-mvp --strict`。
+校验：`openspec validate add-simple-listening-interface --strict`。

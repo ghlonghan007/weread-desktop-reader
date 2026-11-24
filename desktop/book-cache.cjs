@@ -15,15 +15,17 @@ function cleanURL(value){
  const u=new URL(value);u.search='';u.hash='';return u.href;
 }
 function shortText(value,max=200){return typeof value==='string'?value.trim().slice(0,max):'';}
+function catalogEntries(items){if(!Array.isArray(items)||!items.length||items.length>1500)throw new Error('章节目录无效。');return items.map((item,index)=>{if(!item||item.index!==index||typeof item.title!=='string'||!item.title.trim()||item.title.length>200||![1,2,3].includes(item.level))throw new Error('章节目录无效。');return {title:item.title.trim(),level:item.level};});}
 function validateScope(scope){
  if(!scope||typeof scope!=='object')return {mode:'chapter',count:1};
- const mode=['chapter','chapters','pages'].includes(scope.mode)?scope.mode:'chapter';
+ const mode=['chapter','chapters','pages','remainder'].includes(scope.mode)?scope.mode:'chapter';
  const max=mode==='pages'?60:mode==='chapters'?10:1;
  const raw=Number(scope.count);
- const count=mode==='chapter'?1:(Number.isSafeInteger(raw)&&raw>=1&&raw<=max?raw:(mode==='pages'?10:3));
+ const count=mode==='chapter'||mode==='remainder'?1:(Number.isSafeInteger(raw)&&raw>=1&&raw<=max?raw:(mode==='pages'?10:3));
  return {mode,count};
 }
 function scopeLabel(scope,chapter=''){
+ if(scope.mode==='remainder')return '从当前页到书末';
  if(scope.mode==='pages')return `后 ${scope.count} 页`;
  if(scope.mode==='chapters')return scope.count===1?(chapter||'本章'):`连续 ${scope.count} 章`;
  return chapter||'本章';
@@ -31,8 +33,8 @@ function scopeLabel(scope,chapter=''){
 
 class PersistentAudioStore{
  constructor({dir,getCapBytes=()=>5*GB}={}){
-  this.dir=dir;this.getCapBytes=getCapBytes;this.audioDir=path.join(dir,'audio');this.pagesFile=path.join(dir,'pages.json');this.indexFile=path.join(dir,'audio-index.json');
-  this.entries=new Map();this.pages=[];this.tail=Promise.resolve();
+  this.dir=dir;this.getCapBytes=getCapBytes;this.audioDir=path.join(dir,'audio');this.pagesFile=path.join(dir,'pages.json');this.indexFile=path.join(dir,'audio-index.json');this.catalogFile=path.join(dir,'catalogs.json');
+  this.entries=new Map();this.pages=[];this.catalogs=new Map();this.tail=Promise.resolve();this.mutationTail=Promise.resolve();
   this.#loadSync();
  }
  #loadSync(){
@@ -41,7 +43,7 @@ class PersistentAudioStore{
    for(const item of Array.isArray(raw)?raw:[]){
     if(!item||typeof item.key!=='string'||!/^[a-f0-9]{64}$/.test(item.key)||typeof item.ext!== 'string'||!['.mp3','.wav'].includes(item.ext))continue;
     const file=path.join(this.audioDir,item.key+item.ext);
-    try{const st=fs.statSync(file);if(st.isFile()&&st.size>0)this.entries.set(item.key,{file,ext:item.ext,bytes:st.size,duration:Number.isFinite(item.duration)&&item.duration>0?item.duration:null,savedAt:Number.isFinite(item.savedAt)?item.savedAt:Date.now()});}catch{}
+    try{const st=fs.statSync(file);if(st.isFile()&&st.size>0)this.entries.set(item.key,{file,ext:item.ext,bytes:st.size,duration:Number.isFinite(item.duration)&&item.duration>0?item.duration:null,savedAt:Number.isFinite(item.savedAt)?item.savedAt:Date.now(),book:typeof item.book==='string'&&/^\/web\/reader\/[a-z0-9]+$/i.test(item.book)?item.book:'',chapters:Array.isArray(item.chapters)?item.chapters.filter(x=>typeof x==='string'&&x.length<=200).slice(0,100):[]});}catch{}
    }
   }catch{}
   try{
@@ -53,6 +55,7 @@ class PersistentAudioStore{
    }
    this.pages=this.pages.slice(-1500);
   }catch{}
+  try{const raw=JSON.parse(fs.readFileSync(this.catalogFile,'utf8'));for(const item of Array.isArray(raw)?raw.slice(-20):[]){try{const url=cleanURL(item.url),chapters=catalogEntries(item.chapters.map((chapter,index)=>({...chapter,index})));this.catalogs.set(bookIdentity(url),{url,chapters,savedAt:Number.isFinite(item.savedAt)?item.savedAt:0});}catch{}}}catch{}
  }
  stats(){
   const audioBytes=[...this.entries.values()].reduce((sum,item)=>sum+item.bytes,0);
@@ -64,13 +67,23 @@ class PersistentAudioStore{
  hasAudio(identity){return this.entries.has(cacheKey(identity));}
  getAudioMeta(identity){return this.entries.get(cacheKey(identity))||null;}
  async readAudio(identity){
-  const entry=this.entries.get(cacheKey(identity));if(!entry)return null;
-  try{return await fsp.readFile(entry.file);}catch{this.entries.delete(cacheKey(identity));return null;}
+  const key=cacheKey(identity),entry=this.entries.get(key);if(!entry)return null;
+  try{return await fsp.readFile(entry.file);}catch{if(this.entries.get(key)===entry)this.entries.delete(key);return null;}
  }
- async writeAudio(identity,data,{duration=null}={}){
+ writeAudio(identity,data,options={}){return this.#mutate(()=>this.#writeAudio(identity,data,options));}
+ tagAudio(identity){return this.#mutate(()=>this.#tagAudio(identity));}
+ async #tagAudio(identity){
+  const key=cacheKey(identity),existing=this.entries.get(key);if(!existing)return null;
+  let changed=false;const chapter=shortText(identity.chapter,200);
+  if(!existing.book&&typeof identity.book==='string'&&/^\/web\/reader\/[a-z0-9]+$/i.test(identity.book)){existing.book=identity.book;changed=true;}
+  if(chapter&&!existing.chapters?.includes(chapter)){existing.chapters=[...(existing.chapters||[]),chapter].slice(0,100);changed=true;}
+  if(changed)await this.#saveIndex();
+  return existing;
+ }
+ async #writeAudio(identity,data,{duration=null}={}){
   if(!Buffer.isBuffer(data)||!data.length)throw new Error('音频数据为空。');
   const key=cacheKey(identity),existing=this.entries.get(key);
-  if(existing)return existing;
+  if(existing)return this.#tagAudio(identity);
   const {usedBytes,capBytes}=this.stats();
   if(usedBytes+data.length>capBytes)throw new Error('本地预缓存已达上限，请清理缓存或调高上限。');
   const resolvedDuration=Number.isFinite(duration)&&duration>0?duration:await audioDuration(data);
@@ -78,7 +91,8 @@ class PersistentAudioStore{
   await fsp.mkdir(this.audioDir,{recursive:true,mode:0o700});
   const file=path.join(this.audioDir,key+ext),temp=file+'.'+randomUUID()+'.tmp';
   try{await fsp.writeFile(temp,data,{mode:0o600});await fsp.rename(temp,file);}finally{await fsp.rm(temp,{force:true});}
-  const entry={file,ext,bytes:data.length,duration:resolvedDuration,savedAt:Date.now()};
+  const chapter=shortText(identity.chapter,200),book=typeof identity.book==='string'&&/^\/web\/reader\/[a-z0-9]+$/i.test(identity.book)?identity.book:'';
+  const entry={file,ext,bytes:data.length,duration:resolvedDuration,savedAt:Date.now(),book,chapters:chapter?[chapter]:[]};
   this.entries.set(key,entry);await this.#saveIndex();return entry;
  }
  findPage({url,text}){
@@ -90,7 +104,8 @@ class PersistentAudioStore{
   }
   return null;
  }
- async savePage({url,title='',chapter='',rawText,text,agent=false,fallback=false}){
+ savePage(page){return this.#mutate(()=>this.#savePage(page));}
+ async #savePage({url,title='',chapter='',rawText,text,agent=false,fallback=false}){
   const href=cleanURL(url);
   if(typeof text!=='string'||!text.trim()||text.length>50000)throw new Error('书页正文无效。');
   const raw=typeof rawText==='string'&&rawText.trim()&&rawText.length<=50000?rawText:text;
@@ -105,43 +120,95 @@ class PersistentAudioStore{
   }
   await this.#savePages();return next;
  }
- async clear(){
-  this.entries.clear();this.pages=[];
+ chapters(url,config=null){
+  const book=bookIdentity(cleanURL(url)),groups=new Map(),urlTitles=new Map();
+  for(const page of this.pages){
+   if(page.book!==book||!page.chapter)continue;
+   let group=groups.get(page.chapter);
+   if(!group){
+    group={title:page.chapter,pages:0,audioSegments:0,urls:new Set(),...(config?{knownKeys:new Set(),currentSegments:0}:{})};
+    groups.set(page.chapter,group);
+   }
+   group.pages++;
+   if(/^\/web\/reader\/[a-z0-9]{23,24}k[a-f0-9]+$/i.test(new URL(page.url).pathname)){
+    group.urls.add(page.url);
+    if(!urlTitles.has(page.url))urlTitles.set(page.url,new Set());
+    urlTitles.get(page.url).add(page.chapter);
+   }
+   if(!config)continue;
+   for(const text of splitAudioText(page.text,config.engine==='breeze'?120:600)){
+    const key=cacheKey({book,text,engine:config.engine,model:config.model,voice:config.voice});
+    if(group.knownKeys.has(key))continue;
+    group.knownKeys.add(key);
+    const entry=this.entries.get(key);
+    if(entry&&fs.existsSync(entry.file))group.currentSegments++;
+   }
+  }
+  for(const entry of this.entries.values()){if(entry.book!==book||!fs.existsSync(entry.file))continue;for(const name of entry.chapters||[]){const group=groups.get(name);if(group)group.audioSegments++;}}
+  return [...groups.values()].map(({knownKeys,urls,...group})=>{
+   const chapterURL=urls.size===1?[...urls][0]:'';
+   return {...group,...(knownKeys?{knownSegments:knownKeys.size}:{}),...(chapterURL&&urlTitles.get(chapterURL)?.size===1?{chapterURL}:{})};
+  });
+ }
+ catalog(url){const entry=this.catalogs.get(bookIdentity(cleanURL(url)));return entry?{chapters:entry.chapters.map((item,index)=>({...item,index})),savedAt:entry.savedAt}:null;}
+ saveCatalog(url,items){return this.#mutate(async()=>{const href=cleanURL(url),chapters=catalogEntries(items),book=bookIdentity(href);this.catalogs.delete(book);this.catalogs.set(book,{url:href,chapters,savedAt:Date.now()});while(this.catalogs.size>20)this.catalogs.delete(this.catalogs.keys().next().value);await this.#saveCatalogs();});}
+ clearScope(scope={}){return this.#mutate(()=>this.#clearScope(scope));}
+ async #clearScope({url,chapter}={}){
+  const href=cleanURL(url),book=bookIdentity(href);
+  if(chapter!==undefined&&(typeof chapter!=='string'||!chapter.trim()||chapter.length>200))throw new Error('章节范围无效。');
+  const selected=chapter===undefined?null:chapter.trim();await this.tail;
+  let removedAudio=0,removedPages=0;
+  for(const [key,entry] of this.entries){
+   if(entry.book!==book)continue;
+   if(selected!==null){if(!entry.chapters?.includes(selected))continue;const remaining=entry.chapters.filter(value=>value!==selected);if(remaining.length){entry.chapters=remaining;continue;}}
+   await fsp.rm(entry.file,{force:true});this.entries.delete(key);removedAudio++;
+  }
+  this.pages=this.pages.filter(page=>{const remove=page.book===book&&(selected===null||page.chapter===selected);if(remove)removedPages++;return !remove;});
+  if(selected===null&&this.catalogs.delete(book))await this.#saveCatalogs();await this.#saveIndex();await this.#savePages();return {removedAudio,removedPages};
+ }
+ clear(){return this.#mutate(()=>this.#clear());}
+ async #clear(){
+  this.entries.clear();this.pages=[];this.catalogs.clear();
   await fsp.rm(this.audioDir,{recursive:true,force:true});
   await fsp.rm(this.pagesFile,{force:true});
   await fsp.rm(this.indexFile,{force:true});
+  await fsp.rm(this.catalogFile,{force:true});
   await fsp.mkdir(this.audioDir,{recursive:true,mode:0o700});
  }
+ #mutate(fn){const job=this.mutationTail.then(fn);this.mutationTail=job.catch(()=>{});return job;}
  #enqueue(fn){const job=this.tail.then(fn);this.tail=job.catch(()=>{});return job;}
  #saveIndex(){
-  const snapshot=[...this.entries.entries()].map(([key,v])=>({key,ext:v.ext,bytes:v.bytes,duration:v.duration,savedAt:v.savedAt}));
+  const snapshot=[...this.entries.entries()].map(([key,v])=>({key,ext:v.ext,bytes:v.bytes,duration:v.duration,savedAt:v.savedAt,book:v.book||'',chapters:v.chapters||[]}));
   return this.#enqueue(async()=>{await fsp.mkdir(this.dir,{recursive:true,mode:0o700});const temp=this.indexFile+'.'+randomUUID()+'.tmp';try{await fsp.writeFile(temp,JSON.stringify(snapshot),{mode:0o600});await fsp.rename(temp,this.indexFile);}finally{await fsp.rm(temp,{force:true});}});
  }
  #savePages(){
   const snapshot=this.pages.map(p=>({url:p.url,title:p.title,chapter:p.chapter,rawText:p.rawText,text:p.text,agent:p.agent,fallback:p.fallback,savedAt:p.savedAt}));
   return this.#enqueue(async()=>{await fsp.mkdir(this.dir,{recursive:true,mode:0o700});const temp=this.pagesFile+'.'+randomUUID()+'.tmp';try{await fsp.writeFile(temp,JSON.stringify(snapshot),{mode:0o600});await fsp.rename(temp,this.pagesFile);}finally{await fsp.rm(temp,{force:true});}});
  }
+ #saveCatalogs(){const snapshot=[...this.catalogs.values()];return this.#enqueue(async()=>{await fsp.mkdir(this.dir,{recursive:true,mode:0o700});const temp=this.catalogFile+'.'+randomUUID()+'.tmp';try{await fsp.writeFile(temp,JSON.stringify(snapshot),{mode:0o600});await fsp.rename(temp,this.catalogFile);}finally{await fsp.rm(temp,{force:true});}});}
 }
 
 class SynthesisScheduler{
- constructor({synthesize,store=null,concurrency=1}){
+ constructor({synthesize,store=null,concurrency=1,preemptActiveLow=false}){
   this.synthesize=synthesize;
   this.store=store;
   this.concurrency=Math.max(1,concurrency|0);
+  this.preemptActiveLow=Boolean(preemptActiveLow);
   this.active=0;
+  this.activeItems=new Set();
   this.queue=[];
   this.inFlight=new Map();
  }
- run(request,{priority='high'}={}){
+ run(request,{priority='high',preempt=this.preemptActiveLow}={}){
   const signal=request?.signal;
   if(signal?.aborted)return Promise.reject(abortError());
   const key=cacheKey(request);
   if(this.store?.hasAudio(request)){
-   return this.store.readAudio(request).then(buf=>{if(signal?.aborted)throw abortError();if(buf)return buf;return this.#schedule(key,request,priority);});
+   return this.store.readAudio(request).then(buf=>{if(signal?.aborted)throw abortError();if(buf)return buf;return this.#schedule(key,request,priority,preempt);});
   }
-  return this.#schedule(key,request,priority);
+  return this.#schedule(key,request,priority,preempt);
  }
- #schedule(key,request,priority){
+ #schedule(key,request,priority,preempt){
   const signal=request?.signal;
   if(signal?.aborted)return Promise.reject(abortError());
   let flight=this.inFlight.get(key);
@@ -160,13 +227,30 @@ class SynthesisScheduler{
    const item={
     key,
     priority:priority==='low'?'low':'high',
+    preemptable:request?.preemptable===true,
+    controller,
+    requeue:false,
     execute:async()=>{
      if(controller.signal.aborted)throw abortError();
      if(this.store?.hasAudio(request)){
       const existing=await this.store.readAudio(request);
       if(existing)return existing;
      }
-     return this.synthesize({...request,signal:controller.signal});
+     const attemptController=new AbortController();
+     const activeRecord={item,attemptController,preempted:false};
+     this.activeItems.add(activeRecord);
+     try{
+      const combined=AbortSignal.any([controller.signal,attemptController.signal]);
+      return await this.synthesize({...request,signal:combined});
+     }catch(err){
+      if(!controller.signal.aborted&&activeRecord.preempted&&flight.consumers.size>0&&err?.name==='AbortError'){
+       item.requeue=true;
+       return undefined;
+      }
+      throw err;
+     }finally{
+      this.activeItems.delete(activeRecord);
+     }
     }
    };
    owned.item=item;
@@ -176,6 +260,15 @@ class SynthesisScheduler{
      const firstLow=this.queue.findIndex(x=>x.priority==='low');
      if(firstLow>=0)this.queue.splice(firstLow,0,item);
      else this.queue.push(item);
+     if(preempt&&this.active>=this.concurrency){
+      for(const activeRecord of this.activeItems){
+       if(activeRecord.item.priority==='low'&&activeRecord.item.preemptable&&!activeRecord.preempted){
+        activeRecord.preempted=true;
+        activeRecord.attemptController.abort();
+        break;
+       }
+      }
+     }
     }else{
      this.queue.push(item);
     }
@@ -207,11 +300,22 @@ class SynthesisScheduler{
   while(this.active<this.concurrency&&this.queue.length){
    const highIdx=this.queue.findIndex(x=>x.priority==='high');
    const item=this.queue.splice(highIdx>=0?highIdx:0,1)[0];
+   item.requeue=false;
    this.active++;
-   Promise.resolve().then(item.execute).then(item.resolve,item.reject).finally(()=>{this.active--;this.#pump();});
+   Promise.resolve().then(item.execute).then(data=>{
+    if(item.requeue&&!item.controller.signal.aborted){
+     item.requeue=false;
+     const insertLow=this.queue.findIndex(x=>x.priority==='low');
+     if(insertLow>=0)this.queue.splice(insertLow,0,item);
+     else this.queue.push(item);
+     return;
+    }
+    item.resolve(data);
+   },err=>item.reject(err)).finally(()=>{this.active--;this.#pump();});
   }
  }
  cancelAll(){
+  for(const activeRecord of this.activeItems)activeRecord.preempted=false;
   for(const flight of this.inFlight.values())flight.controller.abort();
   this.inFlight.clear();
   for(const item of this.queue.splice(0))item.reject(abortError());
@@ -234,10 +338,12 @@ class BookCacheManager{
   this.isWifi=isWifi;
   this.onChange=onChange;
   this.tasks=[];
-  this.#loadTasksSync();
   this.running=null;
   this.disposed=false;
   this.tail=Promise.resolve();
+  this.saveTimer=null;
+  this.lastSavedAt=0;
+  this.#loadTasksSync();
  }
  #loadSettingsSync(){
   try{
@@ -254,6 +360,10 @@ class BookCacheManager{
    for(const item of Array.isArray(raw)?raw.slice(0,40):[]){
     if(!item||typeof item.id!=='string'||!isBookURL(item.url)||typeof item.title!=='string')continue;
     const status=['queued','downloading','paused','completed','failed'].includes(item.status)?item.status:'paused';
+    const cpPages=Number.isSafeInteger(item.checkpointPagesDone)&&item.checkpointPagesDone>=0?item.checkpointPagesDone:0;
+    const cpSegs=Number.isSafeInteger(item.checkpointSegmentsDone)&&item.checkpointSegmentsDone>=0?item.checkpointSegmentsDone:0;
+    const cpAudio=Number.isFinite(item.checkpointAudioBytes)&&item.checkpointAudioBytes>=0?item.checkpointAudioBytes:0;
+    const cpChapters=Number.isSafeInteger(item.checkpointChapters)&&item.checkpointChapters>=0?item.checkpointChapters:0;
     this.tasks.push({
      id:item.id.slice(0,64),
      book:bookIdentity(item.url),
@@ -261,20 +371,27 @@ class BookCacheManager{
      title:shortText(item.title,200)||'未命名书籍',
      author:shortText(item.author,150),
      chapter:shortText(item.chapter,200),
+     verifyChapter:item.verifyChapter===true,
      scope:validateScope(item.scope),
      anchorText:typeof item.anchorText==='string'&&item.anchorText.length<=50000?item.anchorText:'',
+     resumeUrl:isBookURL(item.resumeUrl)?cleanURL(item.resumeUrl):'',
+     resumeAnchorText:typeof item.resumeAnchorText==='string'&&item.resumeAnchorText.length<=50000?item.resumeAnchorText:'',
+     checkpointPagesDone:cpPages,
+     checkpointSegmentsDone:cpSegs,
+     checkpointAudioBytes:cpAudio,
+     checkpointChapters:cpChapters,
      engine:['breeze','breeze-api','302','meoo'].includes(item.engine)?item.engine:'breeze',
      model:shortText(item.model,150),
      voice:shortText(item.voice,150),
      voiceLabel:shortText(item.voiceLabel,150),
      status:status==='downloading'?'paused':status,
-     crawling:false,
-     pagesFormatted:Number.isSafeInteger(item.pagesFormatted)&&item.pagesFormatted>=0?item.pagesFormatted:(Number.isSafeInteger(item.pagesDone)&&item.pagesDone>=0?item.pagesDone:0),
-     pagesDone:Number.isSafeInteger(item.pagesDone)&&item.pagesDone>=0?item.pagesDone:0,
+     crawling:false,targetKnown:false,
+     pagesFormatted:Math.max(cpPages,Number.isSafeInteger(item.pagesFormatted)&&item.pagesFormatted>=0?item.pagesFormatted:(Number.isSafeInteger(item.pagesDone)&&item.pagesDone>=0?item.pagesDone:0)),
+     pagesDone:Math.max(cpPages,Number.isSafeInteger(item.pagesDone)&&item.pagesDone>=0?item.pagesDone:0),
      pagesTotal:Number.isSafeInteger(item.pagesTotal)&&item.pagesTotal>=0?item.pagesTotal:0,
-     segmentsDone:Number.isSafeInteger(item.segmentsDone)&&item.segmentsDone>=0?item.segmentsDone:0,
-     segmentsTotal:Number.isSafeInteger(item.segmentsTotal)&&item.segmentsTotal>=0?item.segmentsTotal:0,
-     audioBytes:Number.isFinite(item.audioBytes)&&item.audioBytes>=0?item.audioBytes:0,
+     segmentsDone:Math.max(cpSegs,Number.isSafeInteger(item.segmentsDone)&&item.segmentsDone>=0?item.segmentsDone:0),
+     segmentsTotal:Math.max(cpSegs,Number.isSafeInteger(item.segmentsTotal)&&item.segmentsTotal>=0?item.segmentsTotal:0),
+     audioBytes:Math.max(cpAudio,Number.isFinite(item.audioBytes)&&item.audioBytes>=0?item.audioBytes:0),
      bps:0,
      etaSeconds:null,
      error:shortText(item.error,300),
@@ -283,6 +400,30 @@ class BookCacheManager{
     });
    }
   }catch{}
+ }
+ currentVoiceConfig(){try{const c=this.getVoiceConfig();return c&&['302','breeze','breeze-api','meoo'].includes(c.engine)&&typeof c.model==='string'&&c.model&&typeof c.voice==='string'&&c.voice?{engine:c.engine,model:c.model,voice:c.voice}:null;}catch{return null;}}
+ library(){
+  const books=new Map();
+  for(const [key,entry] of this.store.entries){
+   if(!entry.book||!fs.existsSync(entry.file))continue;
+   const namedPage=this.store.pages.find(p=>p.book===entry.book&&p.title&&p.title!=='当前书页')||this.store.pages.find(p=>p.book===entry.book&&p.title);
+   const taskMeta=this.tasks.find(t=>t.book===entry.book&&t.title&&t.title!=='当前书页');
+   const page=namedPage||(taskMeta?{url:taskMeta.url,title:taskMeta.title,author:taskMeta.author}:null);
+   if(!page)continue;
+   const old=books.get(entry.book),keys=old?.keys||new Set();keys.add(key);
+   books.set(entry.book,{keys,url:page.url,title:page.title,author:old?.author||taskMeta?.author||''});
+  }
+  for(const task of this.tasks){
+   if(!isBookURL(task.url)||!task.book||!task.model||!task.voice)continue;
+   const keys=new Set(),limit=task.engine==='breeze'?120:600;
+   for(const page of this.store.pages){if(page.book!==task.book)continue;for(const text of splitAudioText(page.text,limit)){const identity={book:task.book,text,engine:task.engine,model:task.model,voice:task.voice},key=cacheKey(identity),entry=this.store.entries.get(key);if(entry&&fs.existsSync(entry.file))keys.add(key);}}
+   if(!keys.size)continue;
+   const old=books.get(task.book),all=old?.keys||new Set();for(const key of keys)all.add(key);
+   books.set(task.book,{keys:all,url:task.url,title:task.title,author:task.author||''});
+  }
+  const config=this.currentVoiceConfig(),matching=new Map();
+  if(config)for(const page of this.store.pages){if(!books.has(page.book))continue;let keys=matching.get(page.book);if(!keys){keys=new Set();matching.set(page.book,keys);}for(const text of splitAudioText(page.text,config.engine==='breeze'?120:600)){const key=cacheKey({book:page.book,text,...config}),entry=this.store.entries.get(key);if(entry&&fs.existsSync(entry.file))keys.add(key);}}
+  return [...books.entries()].map(([book,{keys,url,title,author}])=>({url,title,author,segments:keys.size,currentSegments:config?(matching.get(book)?.size||0):null}));
  }
  public(){
   const storage=this.store.stats();
@@ -299,12 +440,13 @@ class BookCacheManager{
    tasks:this.tasks.map(t=>{
     const total=t.segmentsTotal||t.pagesTotal||0;
     const done=t.segmentsTotal?t.segmentsDone:t.pagesDone;
-    const progress=t.status==='completed'?100:(total>0?Math.min(99,Math.round(done*100/total)):0);
+    const progressKnown=t.status==='completed'||(t.targetKnown===true&&total>0);
+    const progress=t.status==='completed'?100:progressKnown?Math.min(99,Math.floor(done*100/total)):null;
     return {
      id:t.id,url:t.url,book:t.book,title:t.title,author:t.author,chapter:t.chapter,
      scope:t.scope,scopeText:scopeLabel(t.scope,t.chapter),
      engine:t.engine,voiceLabel:t.voiceLabel,
-     status:t.status,progress,
+     status:t.status,progress,progressKnown,
      crawling:Boolean(t.crawling),
      pagesFormatted:t.pagesFormatted||0,
      pagesDone:t.pagesDone,pagesTotal:t.pagesTotal,
@@ -333,7 +475,7 @@ class BookCacheManager{
   void this.#pump();
   return this.public();
  }
- async enqueue({url,title='',author='',chapter='',anchorText='',scope,confirmCloudFee=false,autoTriggered=false}={}){
+ async enqueue({url,title='',author='',chapter='',anchorText='',scope,confirmCloudFee=false,autoTriggered=false}={}, {verifyChapter=false}={}){
   const href=cleanURL(url);
   const voiceConfig=this.getVoiceConfig();
   if(voiceConfig.engine==='system')throw new Error('系统语音实时播报无需预缓存，请先切换到本地 Breeze 或 302 云端。');
@@ -345,7 +487,7 @@ class BookCacheManager{
   const normalizedScope=validateScope(scope);
   const book=bookIdentity(href);
   const cleanChapter=shortText(chapter,200);
-  const duplicate=this.tasks.find(t=>['queued','downloading'].includes(t.status)&&t.book===book&&t.url===href&&t.chapter===cleanChapter&&t.scope.mode===normalizedScope.mode&&t.scope.count===normalizedScope.count&&t.engine===voiceConfig.engine&&t.voice===voiceConfig.voice);
+  const duplicate=this.tasks.find(t=>['queued','downloading'].includes(t.status)&&t.book===book&&t.url===href&&t.chapter===cleanChapter&&t.verifyChapter===verifyChapter&&t.scope.mode===normalizedScope.mode&&t.scope.count===normalizedScope.count&&t.engine===voiceConfig.engine&&t.model===voiceConfig.model&&t.voice===voiceConfig.voice);
   if(duplicate)return this.public();
   const task={
    id:randomUUID(),
@@ -353,14 +495,16 @@ class BookCacheManager{
    title:shortText(title,200)||'当前书页',
    author:shortText(author,150),
    chapter:cleanChapter,
+   verifyChapter,
    scope:normalizedScope,
    anchorText:typeof anchorText==='string'&&anchorText.length<=50000?anchorText:'',
+   resumeUrl:'',resumeAnchorText:'',checkpointPagesDone:0,checkpointSegmentsDone:0,checkpointAudioBytes:0,checkpointChapters:0,
    engine:voiceConfig.engine,
    model:voiceConfig.model,
    voice:voiceConfig.voice,
    voiceLabel:voiceConfig.label||voiceConfig.voice,
    status:'queued',
-   crawling:false,
+   crawling:false,targetKnown:false,
    pagesFormatted:0,
    pagesDone:0,pagesTotal:normalizedScope.mode==='pages'?normalizedScope.count:0,
    segmentsDone:0,segmentsTotal:0,
@@ -386,7 +530,7 @@ class BookCacheManager{
    if(confirmCloudFee===true){this.settings.cloudFeeConfirmed=true;await this.#saveSettings();}
    else{const err=new Error('云端语音按用量扣费：请先确认启用云端预缓存。');err.code='CLOUD_FEE_CONFIRM_REQUIRED';throw err;}
   }
-  if(['paused','failed'].includes(task.status)){task.status='queued';task.error='';task.bps=0;task.etaSeconds=null;task.updatedAt=Date.now();}
+  if(['paused','failed'].includes(task.status)){task.status='queued';task.targetKnown=false;task.error='';task.bps=0;task.etaSeconds=null;task.updatedAt=Date.now();}
   await this.#saveTasks();this.notify();void this.#pump();return this.public();
  }
  async pauseAll(){
@@ -397,7 +541,7 @@ class BookCacheManager{
  async resumeAll(){
   for(const task of this.tasks)if(task.status==='paused'){
    if(['302','breeze-api','meoo'].includes(task.engine)&&!this.settings.cloudFeeConfirmed)continue;
-   task.status='queued';task.error='';task.updatedAt=Date.now();
+   task.status='queued';task.targetKnown=false;task.error='';task.updatedAt=Date.now();
   }
   await this.#saveTasks();this.notify();void this.#pump();return this.public();
  }
@@ -418,7 +562,26 @@ class BookCacheManager{
  }
  dispose(){
   this.disposed=true;
+  if(this.saveTimer){clearTimeout(this.saveTimer);this.saveTimer=null;}
   if(this.running)this.running.controller.abort();
+ }
+ #markProgressDirty(){
+  if(this.disposed)return;
+  const now=Date.now();
+  if(now-this.lastSavedAt>=500){
+   if(this.saveTimer){clearTimeout(this.saveTimer);this.saveTimer=null;}
+   this.lastSavedAt=now;
+   void this.#saveTasks();
+   return;
+  }
+  if(!this.saveTimer){
+   this.saveTimer=setTimeout(()=>{
+    this.saveTimer=null;
+    this.lastSavedAt=Date.now();
+    if(!this.disposed)void this.#saveTasks();
+   },500);
+   this.saveTimer.unref?.();
+  }
  }
  async #pump(){
   if(this.disposed||this.running)return;
@@ -430,8 +593,13 @@ class BookCacheManager{
   }
   const controller=new AbortController();
   this.running={id:next.id,controller};
-  next.status='downloading';next.crawling=true;next.error='';next.bps=0;next.etaSeconds=null;
-  next.pagesFormatted=0;next.pagesDone=0;next.segmentsDone=0;next.segmentsTotal=0;next.audioBytes=0;
+  const hasCheckpoint=next.checkpointPagesDone>0&&Boolean(next.resumeUrl)&&Boolean(next.resumeAnchorText);
+  const basePages=hasCheckpoint?next.checkpointPagesDone:0;
+  const baseSegs=hasCheckpoint?next.checkpointSegmentsDone:0;
+  const baseAudioBytes=hasCheckpoint?next.checkpointAudioBytes:0;
+  const baseChapters=hasCheckpoint?next.checkpointChapters:0;
+  next.status='downloading';next.crawling=true;next.targetKnown=false;next.error='';next.bps=0;next.etaSeconds=null;
+  next.pagesFormatted=basePages;next.pagesDone=basePages;next.segmentsDone=baseSegs;next.segmentsTotal=baseSegs;next.audioBytes=baseAudioBytes;
   next.updatedAt=Date.now();
   await this.#saveTasks();this.notify();
   const startedAt=Date.now();let bytesGenerated=0,synthesizedSegments=0,firstError=null;
@@ -452,33 +620,49 @@ class BookCacheManager{
 
   const producer=async()=>{
    try{
-    for await(const rawPage of this.crawlPages({url:next.url,anchorText:next.anchorText,scope:next.scope,signal:controller.signal})){
-     if(controller.signal.aborted||firstError)throw firstError||abortError();
-     while(pageQueue.length>=25&&!controller.signal.aborted&&!firstError){
-      await waitSignal(fn=>{wakeProducer=fn;});
-     }
-     if(controller.signal.aborted||firstError)throw firstError||abortError();
-     if(!next.chapter&&rawPage.chapter)next.chapter=shortText(rawPage.chapter,200);
-     if((!next.title||next.title==='当前书页')&&rawPage.title)next.title=shortText(rawPage.title,200);
-     let formatted=this.store.findPage({url:rawPage.url,text:rawPage.text});
-     if(!formatted){
-      const layout=await this.formatPage({text:rawPage.text,chapter:rawPage.chapter||'',url:rawPage.url,signal:controller.signal,priority:'low'});
+    const remainingPages=next.scope.mode==='pages'?Math.max(0,next.scope.count-basePages):undefined;
+    if(!(remainingPages===0)){
+     for await(const rawPage of this.crawlPages({
+      url:hasCheckpoint&&!next.verifyChapter?next.resumeUrl:next.url,
+      anchorText:hasCheckpoint?next.resumeAnchorText:next.anchorText,
+      skipAnchor:hasCheckpoint,initialChapters:hasCheckpoint?Math.max(1,baseChapters):1,
+      maxRemainingPages:remainingPages,scope:next.scope,signal:controller.signal,
+      ...(next.verifyChapter?{expectedChapter:next.chapter}:{})
+     })){
       if(controller.signal.aborted||firstError)throw firstError||abortError();
-      formatted=await this.store.savePage({url:rawPage.url,title:next.title,chapter:rawPage.chapter||next.chapter,rawText:rawPage.text,text:layout.text,agent:layout.agent===true,fallback:layout.fallback===true});
+      while(pageQueue.length>=60&&!controller.signal.aborted&&!firstError){
+       await waitSignal(fn=>{wakeProducer=fn;});
+      }
+      if(controller.signal.aborted||firstError)throw firstError||abortError();
+      if(!next.chapter&&rawPage.chapter)next.chapter=shortText(rawPage.chapter,200);
+      if((!next.title||next.title==='当前书页'||next.title==='当前书籍')&&rawPage.title)next.title=shortText(rawPage.title,200);
+      let formatted=this.store.findPage({url:rawPage.url,text:rawPage.text});
+      if(!formatted){
+       const layout=await this.formatPage({text:rawPage.text,chapter:rawPage.chapter||'',url:rawPage.url,signal:controller.signal,priority:'low'});
+       if(controller.signal.aborted||firstError)throw firstError||abortError();
+       formatted=await this.store.savePage({url:rawPage.url,title:next.title,chapter:rawPage.chapter||next.chapter,rawText:rawPage.text,text:layout.text,agent:layout.agent===true,fallback:layout.fallback===true});
+      }
+      const maxLen=next.engine==='breeze'?120:600;
+      const parts=splitAudioText(formatted.text,maxLen);
+      const audioChapter=next.verifyChapter?next.chapter:formatted.chapter||next.chapter;
+      const identities=parts.map(part=>({book:next.book,chapter:audioChapter,text:part,engine:next.engine,model:next.model,voice:next.voice}));
+      next.pagesFormatted++;
+      next.pagesTotal=next.scope.mode==='pages'?Math.max(next.scope.count,next.pagesFormatted):Math.max(next.pagesTotal||0,next.pagesFormatted);
+      next.segmentsTotal+=identities.length;
+      next.updatedAt=Date.now();
+      pageQueue.push({
+       url:next.verifyChapter?cleanURL(rawPage.url):formatted.url,
+       rawText:next.verifyChapter?rawPage.text:formatted.rawText,
+       identities,chaptersSeen:rawPage.chaptersSeen||Math.max(1,baseChapters)
+      });
+      this.#markProgressDirty();
+      this.notify();
+      signalWake();
      }
-     const maxLen=next.engine==='breeze'?120:600;
-     const parts=splitAudioText(formatted.text,maxLen);
-     const identities=parts.map(part=>({book:next.book,text:part,engine:next.engine,model:next.model,voice:next.voice}));
-     next.pagesFormatted++;
-     next.pagesTotal=Math.max(next.pagesTotal,next.pagesFormatted);
-     next.segmentsTotal+=identities.length;
-     next.updatedAt=Date.now();
-     pageQueue.push({page:formatted,identities});
-     this.notify();
-     signalWake();
     }
+    if(controller.signal.aborted||firstError)throw firstError||abortError();
     if(next.pagesFormatted===0)throw new Error('未读取到可缓存的正文页。');
-    next.pagesTotal=next.pagesFormatted;
+    next.pagesTotal=next.pagesFormatted;next.targetKnown=true;
    }catch(err){
     if(!firstError&&err?.name!=='AbortError'&&!controller.signal.aborted)firstError=err;
     controller.abort();
@@ -506,7 +690,7 @@ class BookCacheManager{
       if(controller.signal.aborted||firstError)throw firstError||abortError();
       let entry=this.store.getAudioMeta(identity);
       if(!entry){
-       const audio=await this.synthesize({...identity,signal:controller.signal});
+       const audio=await this.synthesize({...identity,preemptable:next.engine==='breeze',signal:controller.signal});
        if(controller.signal.aborted||firstError)throw firstError||abortError();
        entry=await this.store.writeAudio(identity,audio);
        bytesGenerated+=entry.bytes;
@@ -516,14 +700,24 @@ class BookCacheManager{
        const segAvg=(Date.now()-startedAt)/Math.max(1,synthesizedSegments)/1000;
        const remaining=Math.max(0,next.segmentsTotal-(next.segmentsDone+1));
        next.etaSeconds=Math.round(segAvg*remaining);
+      }else{
+       await this.store.tagAudio(identity);
       }
       next.audioBytes+=entry.bytes;
       next.segmentsDone++;
       next.updatedAt=Date.now();
+      this.#markProgressDirty();
       this.notify();
      }
      next.pagesDone++;
+     next.checkpointPagesDone=next.pagesDone;
+     next.checkpointSegmentsDone=next.segmentsDone;
+     next.checkpointAudioBytes=next.audioBytes;
+     next.checkpointChapters=item.chaptersSeen||next.checkpointChapters||1;
+     next.resumeUrl=item.url;
+     next.resumeAnchorText=item.rawText;
      next.updatedAt=Date.now();
+     this.#markProgressDirty();
      this.notify();
     }
    }catch(err){
@@ -534,7 +728,8 @@ class BookCacheManager{
   };
 
   try{
-   await Promise.all([producer(),consumer()]);
+   const results=await Promise.allSettled([producer(),consumer()]);
+   const rejected=results.find(result=>result.status==='rejected');if(rejected)throw firstError||rejected.reason;
    next.status='completed';next.crawling=false;next.bps=0;next.etaSeconds=0;next.error='';next.updatedAt=Date.now();
   }catch(error){
    const actual=firstError||error;
@@ -547,7 +742,9 @@ class BookCacheManager{
    }
   }finally{
    controller.signal.removeEventListener('abort',onAbort);
+   if(this.saveTimer){clearTimeout(this.saveTimer);this.saveTimer=null;}
    if(this.running?.id===next.id)this.running=null;
+   this.lastSavedAt=Date.now();
    await this.#saveTasks();
    this.notify();
    if(!this.disposed)queueMicrotask(()=>void this.#pump());
@@ -559,7 +756,7 @@ class BookCacheManager{
   return this.#enqueueSave(async()=>{await fsp.mkdir(this.dir,{recursive:true,mode:0o700});const temp=this.settingsFile+'.'+randomUUID()+'.tmp';try{await fsp.writeFile(temp,content,{mode:0o600});await fsp.rename(temp,this.settingsFile);}finally{await fsp.rm(temp,{force:true});}});
  }
  #saveTasks(){
-  const snapshot=this.tasks.map(({bps,etaSeconds,crawling,...rest})=>rest);
+  const snapshot=this.tasks.map(({bps,etaSeconds,crawling,targetKnown,...rest})=>rest);
   return this.#enqueueSave(async()=>{await fsp.mkdir(this.dir,{recursive:true,mode:0o700});const temp=this.tasksFile+'.'+randomUUID()+'.tmp';try{await fsp.writeFile(temp,JSON.stringify(snapshot),{mode:0o600});await fsp.rename(temp,this.tasksFile);}finally{await fsp.rm(temp,{force:true});}});
  }
 }
@@ -567,54 +764,119 @@ class BookCacheManager{
 function createBookCrawler({open,inspect,advance,close,delay=(signal)=>new Promise((resolve,reject)=>{
  const timer=setTimeout(done,300);function done(){signal?.removeEventListener('abort',cancel);resolve();}function cancel(){clearTimeout(timer);signal?.removeEventListener('abort',cancel);reject(abortError());}signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
 }),settle=async signal=>{for(let tick=0;tick<5;tick++)await delay(signal);}}){
- return async function*({url,anchorText='',scope,signal}){
+ return async function*({url,anchorText='',skipAnchor=false,initialChapters=1,maxRemainingPages,scope,signal,expectedChapter=''}){
   const normalizedScope=validateScope(scope);
-  const maxPages=normalizedScope.mode==='pages'?normalizedScope.count:normalizedScope.mode==='chapters'?Math.min(180,normalizedScope.count*45):60;
+  const toEnd=normalizedScope.mode==='remainder';
+  const scopeMaxPages=toEnd?Infinity:normalizedScope.mode==='pages'?normalizedScope.count:normalizedScope.mode==='chapters'?Math.min(180,normalizedScope.count*45):60;
+  const maxPages=Number.isSafeInteger(maxRemainingPages)&&maxRemainingPages>=0?Math.min(scopeMaxPages,maxRemainingPages):scopeMaxPages;
+  const limitsChapters=normalizedScope.mode==='chapter'||normalizedScope.mode==='chapters';
   const maxChapters=normalizedScope.mode==='chapters'?normalizedScope.count:1;
   const book=bookIdentity(url);
+  const targetURL=expectedChapter?cleanURL(url):'';
+  function verifyTarget(state){
+   if(expectedChapter&&(state.chapter!==expectedChapter||cleanURL(state.url)!==targetURL))throw new Error('未能确认目标章节，已停止缓存。');
+  }
   let worker;
   try{
-   if(signal?.aborted)throw abortError();
+   if(signal?.aborted||maxPages<=0)return;
    worker=await open(url,signal,signal);
    async function step(){await settle(signal);if(signal?.aborted)throw abortError();await advance(worker,signal);}
-   async function stable(oldText){
-    let previous='',same=0;
+   async function stable(oldText,oldMeta=null){
+    let previous='',same=0,titlePrev='',titleSame=0;
     for(let attempt=0;attempt<40;attempt++){
      if(signal?.aborted)throw abortError();
      const state=await inspect(worker,signal);
      if(signal?.aborted)throw abortError();
      if(state.status==='blocked')throw new Error('需要登录、验证或阅读权限，已停止缓存 — 不自动购买、不绕过限制。');
+     if(state.status==='obscured')throw new Error('后台目录遮挡正文，已停止缓存。');
      if(!isBookURL(state.url)||bookIdentity(state.url)!==book)throw new Error('后台已离开当前书籍位置，已停止缓存。');
      if(state.status==='ready'&&typeof state.text==='string'&&state.text.trim()){
       const key=state.hash||state.url+'|'+state.text;
-      same=key===previous?same+1:0;previous=key;
+      same=key===previous?same+1:0;previous=key;titleSame=0;titlePrev='';
       if(same>=2&&(!oldText||!samePageText(state.text,oldText)))return state;
+     }else if(state.status==='unsupported'&&state.navigation?.titleOnly===true&&state.nextFound===true){
+      const key=state.hash||('titleOnly|'+(state.chapter||'')+'|'+state.url);
+      titleSame=key===titlePrev?titleSame+1:0;titlePrev=key;same=0;previous='';
+      if(titleSame>=2&&(!oldMeta?.skipPage||oldMeta.key!==key))return {...state,skipPage:true,key};
+     }else{
+      same=0;previous='';titleSame=0;titlePrev='';
      }
      await delay(signal);
     }
     throw new Error('书页识别超时或未稳定加载，已停止缓存。');
    }
-   let current=await stable();
-   if(anchorText&&anchorText.trim()){
-    for(let seek=0;!samePageText(current.text,anchorText)&&seek<32&&current.nextFound;seek++){
-     await step();current=await stable(current.text);
+   async function ensureBodyPage(state,curChapter,curSeen,lastBodyText=''){
+    let cur=state,chapter=curChapter||(cur.chapter||''),seen=curSeen,bodyText=lastBodyText,dividers=0;
+    while(cur.skipPage){
+     if(toEnd&&dividers>=6&&cur.nextFound)throw new Error('连续书页没有可识别正文，缓存已停止。');
+     if(dividers>=6||!cur.nextFound)return {done:true,current:cur,chapter,chaptersSeen:seen};
+     const isNextChapter=cur.navigation?.nextChapter===true;
+     if(limitsChapters&&isNextChapter&&seen>=maxChapters)return {done:true,current:cur,chapter,chaptersSeen:seen};
+     dividers++;
+     await step();
+     const next=await stable(bodyText,cur);
+     if(!chapter&&next.chapter)chapter=next.chapter;
+     else if((next.chapter&&chapter&&next.chapter!==chapter)||isNextChapter){
+      if(limitsChapters&&seen>=maxChapters)return {done:true,current:next,chapter,chaptersSeen:seen};
+      seen++;chapter=next.chapter||chapter;
+     }
+     if(next.status==='ready'&&next.text)bodyText=next.text;
+     cur=next;
     }
+    return {done:false,current:cur,chapter:chapter||cur.chapter||'',chaptersSeen:seen};
    }
-   let startChapter=current.chapter||'',chaptersSeen=1,pagesYielded=0;
+   async function stepToNextBody(fromState,curChapter,curSeen){
+    if(!fromState.nextFound)return {done:true,current:fromState,chapter:curChapter,chaptersSeen:curSeen};
+    const isNextChapter=fromState.navigation?.nextChapter===true;
+    if(limitsChapters&&isNextChapter&&curSeen>=maxChapters)return {done:true,current:fromState,chapter:curChapter,chaptersSeen:curSeen};
+    await step();
+    const afterStep=await stable(fromState.text);
+    let nextSeen=curSeen,nextChapter=curChapter;
+    if((afterStep.chapter&&nextChapter&&afterStep.chapter!==nextChapter)||isNextChapter){
+     if(limitsChapters&&nextSeen>=maxChapters)return {done:true,current:afterStep,chapter:nextChapter,chaptersSeen:nextSeen};
+     nextSeen++;nextChapter=afterStep.chapter||nextChapter;
+    }
+    return ensureBodyPage(afterStep,nextChapter,nextSeen,fromState.text);
+   }
+   let chaptersSeen=Math.max(1,initialChapters|0),pagesYielded=0;
+   const initReady=await ensureBodyPage(await stable(),'',chaptersSeen,'');
+   if(initReady.done){
+    if(expectedChapter)throw new Error('未能确认目标章节的可读正文，已停止缓存。');
+    return;
+   }
+   let current=initReady.current,startChapter=initReady.chapter||current.chapter||'';
+   verifyTarget(current);
+   chaptersSeen=initReady.chaptersSeen;
+   const seekLimit=toEnd||expectedChapter?scopeMaxPages:skipAnchor?16:32;
+   let anchorMatched=false;
+   if(anchorText&&anchorText.trim()){
+    for(let seek=0;!samePageText(current.text,anchorText)&&seek<seekLimit&&current.nextFound;seek++){
+     if(expectedChapter&&current.navigation?.nextChapter===true)break;
+     await step();
+     const seeked=await ensureBodyPage(await stable(current.text),current.chapter||startChapter,chaptersSeen,current.text);
+     if(seeked.done){if(expectedChapter||toEnd)break;return;}
+     current=seeked.current;startChapter=current.chapter||startChapter;
+     verifyTarget(current);
+    }
+    anchorMatched=samePageText(current.text,anchorText);
+   }
+   if(toEnd&&anchorText.trim()&&!anchorMatched)throw new Error('未能确认原书页，请打开目标页后重试。');
+   if(expectedChapter&&skipAnchor&&!anchorMatched)throw new Error('未能确认目标章节的原检查点，已停止缓存。');
+   startChapter=current.chapter||startChapter;
+   if(skipAnchor&&anchorMatched){
+    const moved=await stepToNextBody(current,startChapter,chaptersSeen);
+    if(moved.done)return;
+    current=moved.current;chaptersSeen=moved.chaptersSeen;startChapter=moved.chapter||current.chapter||startChapter;
+   }
    while(pagesYielded<maxPages){
     if(signal?.aborted)throw abortError();
-    yield {url:current.url,text:current.text,chapter:current.chapter||'',title:current.title||''};
+    verifyTarget(current);
+    yield {url:current.url,text:current.text,chapter:current.chapter||'',title:current.title||'',chaptersSeen};
     pagesYielded++;
     if(pagesYielded>=maxPages||!current.nextFound)break;
-    const isNextChapter=current.navigation?.nextChapter===true;
-    if(normalizedScope.mode!=='pages'&&isNextChapter&&chaptersSeen>=maxChapters)break;
-    await step();
-    const next=await stable(current.text);
-    if((next.chapter&&startChapter&&next.chapter!==startChapter)||isNextChapter){
-     if(normalizedScope.mode!=='pages'&&chaptersSeen>=maxChapters)break;
-     chaptersSeen++;startChapter=next.chapter||startChapter;
-    }
-    current=next;
+    const moved=await stepToNextBody(current,startChapter,chaptersSeen);
+    if(moved.done)break;
+    current=moved.current;chaptersSeen=moved.chaptersSeen;startChapter=moved.chapter||current.chapter||startChapter;
    }
   }finally{if(worker)await close(worker);}
  };

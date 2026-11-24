@@ -1,23 +1,37 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; media-src blob:"><meta name="viewport" content="width=device-width,initial-scale=1"><title>微信读书朗读器</title><link rel="stylesheet" href="shell.css"></head><body data-mode="home">
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:"><meta name="viewport" content="width=device-width,initial-scale=1"><title>微信读书朗读器</title><link rel="stylesheet" href="shell.css"></head><body data-mode="home">
 <header class="titlebar">
- <div class="title-left"></div>
- <div class="title-wrap"><strong id="window-title">微信读书朗读器</strong><span id="window-sub" class="window-sub">NIGHT CONSOLE</span></div>
- <div class="title-right"><time id="clock" class="title-clock">00:00</time><button id="account" type="button" class="icon-button" title="打开官方网页登录" aria-label="官方登录"><img src="icons/user-round.svg" alt=""></button></div>
+ <div class="title-left"><button id="listening-back" type="button" class="listening-back" title="结束朗读并返回书籍详情"><img src="icons/arrow-left.svg" alt=""><span>书籍详情</span></button></div>
+ <div class="title-wrap"><span class="home-brand-icon" aria-hidden="true"><img src="icons/book-open.svg" alt=""></span><strong id="window-title">微信读书朗读器</strong><span id="window-sub" class="window-sub">NIGHT CONSOLE</span></div>
+ <button id="detail-back" type="button" class="detail-back">← 返回书架</button>
+ <nav id="library-tabs" class="library-tabs" aria-label="书架分类"><button type="button" id="library-recent" aria-pressed="true">最近阅读</button><button type="button" id="library-cached" aria-pressed="false">已缓存</button></nav>
+ <div class="title-right"><div class="home-actions"><button id="header-cache" type="button"><img src="icons/hard-drive-download.svg" alt="">缓存任务</button><button id="header-link" type="button"><img src="icons/link.svg" alt="">粘贴链接</button><button id="header-official" class="home-official" type="button"><img src="icons/book-open.svg" alt="">打开微信读书</button></div><time id="clock" class="title-clock">00:00</time><button id="account" type="button" class="icon-button" title="设置与管理" aria-label="设置与管理" aria-expanded="false"><img src="icons/circle-user-round.svg" alt=""></button></div>
+ <div id="account-menu" class="account-menu" hidden><div class="account-menu-heading"><img src="icons/circle-user-round.svg" alt=""><span><strong>设置与管理</strong><small>个性化你的听书体验</small></span></div><button id="cache-book-button" type="button" hidden><img src="icons/hard-drive-download.svg" alt=""><span>缓存当前书</span><small id="precache-badge" class="chip-count" hidden></small></button><button id="reload" type="button" hidden><img src="icons/rotate-cw.svg" alt=""><span>刷新书页</span></button><button id="menu-speech" type="button">声音</button><button id="menu-layout" type="button">正文整理</button><button id="menu-cache" type="button">缓存与其他</button><button id="menu-tasks" type="button">缓存任务</button></div>
 </header>
 
 <form id="book" class="toolbar">
  <div class="history-controls">
   <button id="back" type="button" class="tool-icon" aria-label="后退" title="后退"><img src="icons/chevron-left.svg" alt=""></button>
-  <button id="forward" type="button" class="tool-icon" aria-label="前进" title="前进" hidden><img src="icons/chevron-right.svg" alt=""></button>
-  <button id="reload" type="button" class="tool-icon" aria-label="刷新" title="刷新"><img src="icons/rotate-cw.svg" alt=""></button>
+  <button id="forward" type="button" class="tool-icon" aria-label="前进" title="前进"><img src="icons/chevron-right.svg" alt=""></button>
  </div>
  <button id="home" type="button" class="shelf-button"><img src="icons/library-big.svg" alt=""><span>打开书架</span></button>
- <label class="url-field"><img src="icons/lock.svg" class="icon-green" alt=""><input id="url" type="url" aria-label="微信读书书页链接" placeholder="weread.qq.com/web/reader/…" autocomplete="off"></label>
- <button class="primary" type="submit"><img src="icons/book-open.svg" alt=""><span>打开书</span></button>
+ <button id="reader-history" type="button" class="shelf-button" aria-haspopup="dialog" aria-expanded="false"><img src="icons/history.svg" alt=""><span>历史</span></button>
+ <button id="reader-bookmarks" type="button" class="shelf-button" aria-haspopup="dialog" aria-expanded="false"><img src="icons/bookmark.svg" alt=""><span>收藏夹</span></button>
+ <div class="url-field"><img src="icons/lock.svg" alt=""><input id="url" type="url" aria-label="微信读书书页链接" placeholder="weread.qq.com/web/reader/…" autocomplete="off"><button id="url-go" class="url-go" type="submit" aria-label="前往" title="打开书"><img src="icons/arrow-right.svg" alt=""></button></div>
  <span class="zoom-controls" role="group" aria-label="正文缩放"><button id="zoom-out" type="button" aria-label="缩小正文" title="缩小正文">−</button><button id="zoom-reset" type="button" title="恢复正文到 100%">50%</button><button id="zoom-in" type="button" aria-label="放大正文" title="放大正文">+</button></span>
- <button id="cache-book-button" type="button" class="tool-chip" title="预缓存 · 下载器"><img src="icons/hard-drive-download.svg" alt=""><span>缓存书本</span><small id="precache-badge" class="chip-count" hidden></small></button>
- <button id="settings-button" type="button" class="tool-chip"><img src="icons/audio-lines.svg" alt=""><span>语音设置</span></button>
 </form>
+
+<div id="web-frame" class="web-frame" aria-hidden="true"></div>
+<section id="history-popover" class="toolbar-popover" role="dialog" aria-modal="true" aria-label="最近阅读历史" hidden>
+ <header class="popover-head"><div><strong>最近阅读</strong><small>点击继续打开</small></div><button id="history-close" type="button" class="popover-close" aria-label="关闭历史">×</button></header>
+ <div id="history-list" class="popover-list"></div>
+ <p id="history-empty" class="popover-empty" hidden>暂无最近打开的书籍记录</p>
+</section>
+<section id="bookmarks-popover" class="toolbar-popover bookmarks-popover" role="dialog" aria-modal="true" aria-label="书籍收藏夹" hidden>
+ <header class="popover-head"><div><strong>收藏夹</strong><small id="bookmarks-count">0 项</small></div><button id="bookmarks-close" type="button" class="popover-close" aria-label="关闭收藏夹">×</button></header>
+ <div class="popover-actions"><button id="bookmark-toggle-current" type="button" class="popover-primary">收藏当前页</button><output id="bookmark-feedback" class="popover-feedback" role="status" aria-live="polite"></output></div>
+ <div id="bookmarks-list" class="popover-list"></div>
+ <p id="bookmarks-empty" class="popover-empty" hidden>暂无收藏，打开书籍后可收藏当前章节链接</p>
+</section>
 
 <div id="home-shell" class="home-shell">
  <aside class="nav-rail" aria-label="主导航">
@@ -32,9 +46,13 @@
 
  <main id="library" class="home-main">
   <div id="link-drawer" class="link-drawer" hidden>
-   <label class="url-field drawer-url"><img src="icons/link.svg" alt=""><input id="home-url" type="url" placeholder="粘贴微信读书书页 HTTPS 链接，例如 https://weread.qq.com/web/reader/…" autocomplete="off"></label>
-   <button id="home-open-url" type="button" class="primary">打开书籍</button>
-   <button id="official-shelf" type="button" class="ghost-btn">官方书架 / 登录</button>
+   <section class="link-dialog" role="dialog" aria-modal="true" aria-labelledby="link-title" aria-describedby="link-description">
+    <header class="link-dialog-header"><h2 id="link-title">粘贴书籍链接</h2><button id="link-close" type="button" aria-label="关闭">×</button></header>
+    <p id="link-description">粘贴微信读书的书籍链接，打开后即可开始朗读。</p>
+    <label class="url-field drawer-url"><img src="icons/link.svg" alt=""><span class="sr-only">微信读书书籍链接</span><input id="home-url" type="url" placeholder="粘贴微信读书书籍链接" autocomplete="off"></label>
+    <p class="link-access-note">书籍的访问权限以微信读书当前账号为准。</p>
+    <div class="link-dialog-actions"><button id="link-cancel" type="button" class="ghost-btn">取消</button><button id="home-open-url" type="button" class="primary">打开书籍</button></div>
+   </section>
   </div>
 
   <section id="recent-hero" class="recent-hero" hidden>
@@ -62,42 +80,116 @@
    </div>
   </section>
 
-  <section class="queue-section">
+  <section id="library-queue" class="queue-section">
    <div class="shelf-heading">
-    <div class="queue-title-wrap"><h2>书架 · 待听队列</h2></div>
+    <div class="queue-title-wrap"><span class="library-eyebrow">YOUR LIBRARY</span><h2 id="library-heading">最近阅读</h2></div>
     <div class="queue-head-right">
      <span id="shelf-count" class="queue-count">QUEUE · 0 BOOKS · 本机记录</span>
      <button id="open-precache-home" type="button" class="text-button">预缓存队列</button>
      <button id="official-link" type="button" class="text-button">打开官方书架</button>
     </div>
    </div>
+   <p id="library-action-status" class="library-action-status" role="status" aria-live="polite"></p>
    <section id="books" class="book-queue" aria-label="最近打开的书籍"></section>
+   <section id="empty-cache" class="empty-shelf" hidden><div role="status" aria-live="polite"><h2>还没有缓存的书</h2><p>缓存音频后，书籍会显示在这里。</p></div><button id="library-retry" type="button" class="primary" hidden>重试</button></section>
    <section id="empty-shelf" class="empty-shelf">
-    <img src="icons/book-open.svg" alt="">
-    <h2>从一本书开始</h2>
-    <p>打开微信读书官方书架扫码登录，或点击左侧链接按钮粘贴书页地址。<br>最近打开与预缓存的书会留在这里。</p>
+    <span class="empty-book-icon" aria-hidden="true"><img src="icons/book-open.svg" alt=""></span>
+    <h2>书架还是空的</h2>
+    <p>登录微信读书，或粘贴一本书的链接，开始你的第一次朗读</p>
     <div class="empty-actions">
-     <button id="empty-login" type="button" class="primary">打开官方书架 / 登录</button>
-     <button id="empty-paste" type="button" class="ghost-btn">粘贴书页链接</button>
+     <button id="empty-login" type="button" class="primary">打开微信读书</button>
+     <button id="empty-paste" type="button" class="ghost-btn">粘贴书籍链接</button>
     </div>
+    <p class="empty-hint"><img src="icons/info.svg" alt=""><span>打开书后点击「开始朗读」，识别、整理与配音将自动完成</span></p>
    </section>
   </section>
+  <section id="book-detail" class="book-detail" hidden aria-label="书籍缓存详情">
+   <div class="detail-columns"><div class="detail-book"><div id="detail-cover" class="detail-cover" aria-hidden="true"></div><h1 id="detail-title"></h1><p id="detail-author"></p><p class="detail-hint">本机章节缓存记录</p><button id="detail-open-book" type="button" class="detail-open">开始朗读</button><button id="detail-cache-more" type="button" class="detail-manage">加入缓存任务</button><button id="detail-mobile" type="button" class="detail-manage" hidden>手机继续读</button><button id="detail-cache-manager" type="button" class="detail-manage">管理缓存</button><button id="detail-clear-book" type="button" class="detail-clear">清除本书缓存</button><p id="detail-action-status" role="status" aria-live="polite"></p></div>
+    <div class="detail-contents"><header><div><span class="library-eyebrow">CONTENTS</span><h2>目录</h2></div><label class="detail-search"><span class="sr-only">搜索章节</span><input id="detail-search" type="search" maxlength="200" placeholder="搜索章节"></label></header><p id="detail-source" class="detail-notice">仅显示本机有记录的章节，非完整目录</p><section id="detail-task" class="detail-task" aria-label="本书缓存任务" hidden><div class="detail-task-heading"><strong id="detail-task-title"></strong><button id="detail-task-action" type="button"></button></div><p id="detail-task-info" role="status" aria-live="polite"></p><progress id="detail-task-progress" max="100" aria-label="本书缓存进度"></progress><p id="detail-task-error" role="status" aria-live="polite"></p></section><div id="detail-chapters" class="detail-chapters"></div><p id="detail-empty" class="detail-notice" role="status">正在读取…</p></div>
+   </div>
+  </section>
  </main>
+</div>
+
+<div id="book-error-overlay" class="book-error-overlay" hidden>
+ <section class="book-error-dialog" role="dialog" aria-modal="true" aria-labelledby="book-error-title" aria-describedby="book-error-message">
+  <img src="icons/info.svg" alt=""><h2 id="book-error-title">暂时无法打开这本书</h2><p id="book-error-message">请检查链接或网络后重试。</p>
+  <div><button id="book-error-close" type="button">返回书架</button><button id="book-error-retry" type="button">重试</button></div>
+ </section>
+</div>
+
+<div id="voice-picker-overlay" class="voice-picker-overlay" hidden>
+ <section class="voice-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="voice-picker-title" aria-describedby="voice-picker-note">
+  <header><div><span class="library-eyebrow">VOICE</span><h2 id="voice-picker-title">选择声音</h2></div><button id="voice-picker-close" type="button" aria-label="关闭">×</button></header>
+  <p id="voice-picker-note">切换后保持暂停，继续时从邻近段落开始。</p>
+  <div id="voice-picker-list" class="voice-picker-list"></div>
+  <p id="voice-picker-status" role="status" aria-live="polite"></p>
+  <button id="voice-picker-settings" class="voice-picker-settings" type="button">更多声音与渠道设置 ›</button>
+ </section>
+</div>
+
+<div id="cache-scope-overlay" class="cache-scope-overlay" hidden>
+ <section class="cache-scope-dialog" role="dialog" aria-modal="true" aria-labelledby="cache-scope-title" aria-describedby="cache-scope-description">
+  <div class="cache-scope-header"><h2 id="cache-scope-title">加入缓存任务</h2><button id="cache-scope-close" type="button" aria-label="关闭">×</button></div>
+  <p id="cache-scope-description">从书籍链接打开的位置开始准备后续内容；匹配的已缓存音频可复用。</p>
+  <fieldset><legend class="sr-only">选择缓存范围</legend><label><input type="radio" name="cache-scope" value="1" checked><span><strong>接下来 1 章</strong><small>适合短时间收听</small></span></label><label><input type="radio" name="cache-scope" value="5"><span><strong>接下来 5 章</strong><small>准备更多后续内容</small></span></label><label><input type="radio" name="cache-scope" value="remainder"><span><strong>从当前页到书末</strong></span></label></fieldset>
+  <p class="cache-scope-note">云端生成会发送正文并可能产生费用；遇到登录失效或无阅读权限时停止。系统语音无需预缓存。</p>
+  <p id="cache-scope-error" role="status" aria-live="polite"></p>
+  <div class="cache-scope-actions"><button id="cache-scope-cancel" type="button">取消</button><button id="cache-scope-start" type="button">加入队列</button></div>
+ </section>
+</div>
+
+<div id="cache-clear-overlay" class="cache-clear-overlay" hidden>
+ <section class="cache-clear-dialog" role="dialog" aria-modal="true" aria-labelledby="cache-clear-title" aria-describedby="cache-clear-description">
+  <h2 id="cache-clear-title">清除缓存？</h2><p id="cache-clear-description"></p>
+  <div><button id="cache-clear-cancel" type="button">取消</button><button id="cache-clear-confirm" type="button">确认清除</button></div>
+ </section>
+</div>
+
+<div id="mobile-listen-overlay" class="mobile-listen-overlay" hidden>
+ <section class="mobile-listen-dialog" role="dialog" aria-modal="true" aria-labelledby="mobile-listen-title">
+  <header><h2 id="mobile-listen-title">手机继续读</h2><button id="mobile-listen-close" type="button" aria-label="关闭">×</button></header>
+  <p id="mobile-listen-book"></p>
+  <form id="mobile-listen-form">
+   <label>同步服务地址<input id="mobile-listen-origin" type="url" placeholder="https://read.example.com" autocomplete="off" maxlength="1024" required></label>
+   <label>同步密钥<input id="mobile-listen-key" type="password" autocomplete="off" maxlength="512"></label>
+   <p>把已整理的正文和缓存音频上传到你的服务。手机打开后，电脑可以关闭。</p>
+   <button id="mobile-listen-start" type="submit">同步并生成地址</button>
+  </form>
+  <div id="mobile-listen-address" hidden>
+   <img id="mobile-listen-qr" alt="手机续读二维码" width="180" height="180" hidden>
+   <label>手机续读地址<input id="mobile-listen-url" readonly></label>
+   <button id="mobile-listen-copy" type="button">复制地址</button>
+  </div>
+  <p id="mobile-listen-status" role="status" aria-live="polite"></p>
+ </section>
+</div>
+
+<div id="listening-preparation-overlay" class="listening-preparation-overlay" hidden>
+ <section class="listening-preparation-dialog" role="dialog" aria-modal="true" aria-labelledby="preparation-title" aria-describedby="preparation-description">
+  <img src="icons/scan-text.svg" alt=""><h2 id="preparation-title">正在识别正文</h2>
+  <p id="preparation-description">完成后将自动准备音频并开始朗读。</p>
+  <button id="listening-preparation-stop" type="button">停止</button>
+ </section>
 </div>
 
 <section id="lyrics-stage" class="lyrics-stage" aria-label="同步朗读正文" hidden>
  <div class="lyrics-paper">
   <header class="lyrics-header">
-   <div class="lyrics-crumb">
-    <span id="lyrics-crumb-text" class="crumb-book">正在听书</span>
-    <span id="lyrics-ocr-tag" class="ocr-pill"><img src="icons/scan-text.svg" alt=""><span id="lyrics-source-label">纯文字页</span></span>
-   </div>
-   <h1 id="lyrics-title">让文字随声音展开</h1>
+   <h1 id="lyrics-title" hidden></h1>
    <p id="lyrics-note" class="lyrics-subnote">点击朗读，正文会随声音展开</p>
   </header>
   <div id="lyrics-lines" class="lyrics-lines" tabindex="0" aria-label="点击段落跳播"></div>
  </div>
  <button id="lyrics-follow" type="button" class="lyrics-follow" hidden>回到当前朗读</button>
+ <div id="listening-audio-wait" class="listening-audio-wait" role="status" aria-live="polite" hidden><strong>正在准备音频</strong><span>音频准备好后将自动继续。</span></div>
+ <div id="listening-access" class="listening-access" role="status" aria-live="polite" hidden><img src="icons/circle-alert.svg" alt=""><div><strong>需要在微信读书中处理</strong><span>登录已失效或当前内容暂不可访问，朗读已停止。</span></div><button id="listening-open-blocked" type="button">打开微信读书</button></div>
+ <output id="listening-preparing" class="listening-preparing" role="status" aria-live="polite" hidden></output>
+ <button id="listening-cancel" type="button" class="listening-cancel" hidden>停止</button>
+ <output id="listening-error" class="listening-error" role="status" aria-live="polite"></output>
+ <div id="retry-card" class="retry-card" role="status" aria-live="polite" hidden><img src="icons/circle-alert.svg" alt=""><div><strong>后续内容准备失败</strong><span id="retry-message"></span></div><button id="retry-ahead" class="retry-ahead" type="button" hidden>重试</button></div>
+ <button id="listening-toggle" type="button" class="listening-toggle" aria-label="暂停朗读" title="暂停朗读"><img src="icons/pause.svg" alt=""></button>
+ <div id="listening-progress-wrap" class="listening-progress-wrap" role="group" aria-label="本页播放进度" hidden><output id="listening-seek-error" role="status" aria-live="polite"></output><div id="listening-cache-pages" class="listening-cache-pages" role="img" hidden></div><input id="listening-progress" type="range" min="0" max="1" step="0.1" value="0" aria-label="本页播放位置" aria-describedby="listening-progress-note" disabled><span id="listening-progress-note" class="sr-only"></span><div class="listening-progress-times"><span id="listening-elapsed">00:00</span><span id="listening-cache-legend" class="listening-cache-legend" aria-hidden="true" hidden><span>声音就绪</span><span>正文已读取</span><span>待确认</span></span><span id="listening-total">--:--</span></div></div>
 </section>
 
 <section id="reader-deck" class="reader-deck" aria-label="朗读控制" hidden>
@@ -111,7 +203,7 @@
   <output id="cache-status" class="mono-meta cache-inline" aria-live="polite">预缓存：尚未开始</output>
   <div class="deck-spacer"></div>
   <button id="deck-precache-btn" type="button" class="deck-cache-pill" title="将本书当前章加入预缓存队列"><img src="icons/hard-drive-download.svg" alt=""><span>缓存本章</span></button>
-  <button id="voice-chip" type="button" class="voice-chip" title="更换朗读声音"><img src="icons/audio-lines.svg" alt=""><span id="voice-chip-text">语音设置</span></button>
+  <button id="voice-chip" type="button" class="voice-chip" title="更换朗读声音"><img src="icons/audio-lines.svg" alt=""><span class="voice-chip-prefix">声音</span><span id="voice-chip-text">语音设置</span><span class="setting-chevron" aria-hidden="true">›</span></button>
   <button id="voice-switch-link" type="button" class="switch-text">切换</button>
  </div>
 
@@ -122,15 +214,18 @@
   <img src="icons/chevron-up.svg" class="preview-chevron" alt="">
  </div>
 
+ <output id="voice-change-note" class="voice-change-note" role="status" aria-live="polite" hidden></output>
  <div class="segment-ruler-row">
   <span id="seg-code" class="seg-code">SEG 00/00</span>
   <div id="segment-ticks" class="segment-ticks" aria-hidden="true"></div>
+  <div id="paused-cache" class="paused-cache" hidden><div class="paused-cache-heading"><span>当前范围缓存</span><span id="paused-cache-summary" class="paused-cache-summary">当前页及后续页</span></div><div id="paused-cache-pages" class="listening-cache-pages" role="img"></div></div>
   <div class="playback-timeline" role="group" aria-label="本页播放进度">
    <span id="elapsed-time">00:00</span>
-   <input id="playback-progress" type="range" min="0" max="1" step="0.1" value="0" aria-label="本页播放位置" disabled>
+   <input id="playback-progress" type="range" min="0" max="1" step="0.1" value="0" aria-label="本页播放位置" aria-describedby="playback-note" disabled>
    <span id="total-time">--:--</span>
    <span id="playback-note" class="sr-only">开始朗读后显示本页进度</span>
   </div>
+  <div class="paused-cache-legend" aria-hidden="true">深灰 声音已缓存 · 浅蓝 仅文稿已缓存 · 浅灰 未缓存</div>
  </div>
 
  <div class="transport">
@@ -138,19 +233,25 @@
    <button id="inspect" type="button" hidden><img src="icons/scan-search.svg" alt=""><span>重新检查</span></button>
    <button id="deck-recheck" type="button" class="deck-btn"><img src="icons/scan-search.svg" alt=""><span>重新检查</span></button>
    <button id="deck-sample" type="button" class="deck-btn"><img src="icons/ear.svg" alt=""><span>试听</span></button>
-   <button id="start" type="button" class="transport-orb" aria-label="朗读"><img id="start-icon" src="icons/play.svg" alt=""><span id="start-label" class="sr-only">朗读</span></button>
+   <button id="start" type="button" class="transport-orb" aria-label="开始朗读"><img id="start-icon" src="icons/play.svg" alt=""><span id="start-label" class="sr-only">开始朗读</span></button>
    <button id="pause" type="button" hidden><img src="icons/pause.svg" alt=""><span>暂停</span></button>
    <button id="resume" type="button" hidden><img src="icons/play.svg" alt=""><span>继续</span></button>
-   <button id="stop" type="button" class="deck-btn danger"><img src="icons/square.svg" alt=""><span>停止</span></button>
+   <button id="stop" type="button" class="deck-btn danger"><img src="icons/square.svg" alt=""><span>结束听书</span></button>
   </div>
   <label id="native-voice-wrap" class="native-voice-wrap" hidden><span>声音</span><select id="native-voice" aria-label="系统中文声音"></select></label>
   <div class="deck-spacer"></div>
+  <button id="listening-chapters" type="button" class="deck-btn"><span>目录</span><span class="setting-chevron" aria-hidden="true">›</span></button>
+  <button id="listening-mobile" type="button" class="deck-btn" hidden>手机继续读</button>
   <div class="speed-stepper" role="group" aria-label="朗读语速">
-   <button id="rate-down" type="button" class="step-btn" aria-label="减慢语速">−</button>
-   <output id="speed" class="speed-value">1.0x</output>
-   <button id="rate-up" type="button" class="step-btn" aria-label="加快语速">+</button>
+   <button id="rate-toggle" type="button" class="inline-setting-btn" aria-haspopup="dialog" aria-expanded="false"><span>语速</span><output id="speed" class="speed-value">1.0×</output><span class="setting-chevron" aria-hidden="true">›</span></button>
+   <div id="rate-popover" class="rate-popover" role="dialog" aria-label="调整朗读语速" hidden>
+    <button id="rate-down" type="button" class="step-btn" aria-label="减慢语速">−</button>
+    <output id="rate-popover-value" class="speed-value">1.0×</output>
+    <button id="rate-up" type="button" class="step-btn" aria-label="加快语速">+</button>
+   </div>
    <input id="rate" type="range" min="0.5" max="2" step="0.1" value="1" aria-label="朗读语速滑杆" hidden>
   </div>
+  <label class="listening-text-size"><span>文字</span><select id="listening-text-size" aria-label="听书文字大小"><option value="small">小</option><option value="medium" selected>中</option><option value="large">大</option></select><span class="setting-chevron" aria-hidden="true">›</span></label>
   <label class="auto-switch-wrap">
    <span>自动翻页</span>
    <button id="auto-toggle" type="button" class="pill-switch on" role="switch" aria-checked="true" aria-label="读完自动翻页"><span class="knob"></span></button>
@@ -159,7 +260,7 @@
  </div>
 
  <div class="deck-note">
-  <output id="panel-status" role="status" aria-live="polite">图像页自动本机文字识别 · 失败即停止并说明原因 — 不自动换声音，不自动购买</output>
+  <output id="panel-status" role="status" aria-live="polite">自动识别、整理并播放，后续内容随播随准备</output>
   <span id="cache-policy" class="cache-policy">后台自动缓存后5页 · 到第4页补至第10页</span>
   <button id="play-now" hidden class="text-button" type="button">立即播放</button>
   <label class="prebuffer-control" hidden><input id="prebuffer" hidden type="checkbox">开播前先缓存后5页</label>
@@ -167,11 +268,12 @@
  </div>
 </section>
 
+<div id="chapter-scrim" class="chapter-scrim" aria-hidden="true" hidden></div><aside id="chapter-drawer" class="chapter-drawer" role="dialog" aria-modal="true" aria-label="章节目录" hidden><header><div><span class="chapter-caption">CONTENTS</span><h2>章节目录</h2></div><button id="chapter-close" type="button" aria-label="关闭目录">×</button></header><strong id="chapter-book-title" class="chapter-book-title"></strong><p id="chapter-source">仅显示本机有记录的章节，非完整目录</p><label class="chapter-search">搜索章节<input id="chapter-search" type="search" maxlength="200" placeholder="搜索章节"></label><div id="chapter-list" class="chapter-list"></div><p id="chapter-empty" class="chapter-empty">正在读取…</p></aside>
 <footer class="statusbar">
  <span id="status-lamp" class="status-dot" aria-hidden="true"></span>
- <output id="status" role="status" aria-live="polite">IDLE · 就绪 · 从官方书架或书页链接开始</output>
- <span id="status-voice" class="status-ch">CH BREEZE-LOCAL · 1.0X</span>
+ <output id="status" role="status" aria-live="polite">书页已打开 · 点击开始朗读</output>
+ <span id="status-voice" class="status-ch">BREEZE-LOCAL · 1.0×</span>
 </footer>
 
-<script src="shell.js"></script><script src="shell-audio.js"></script><script src="shell-progress.js"></script><script src="shell-lyrics.js"></script>
+<script src="../extension/core.js"></script><script src="shell.js"></script><script src="shell-audio.js"></script><script src="shell-progress.js"></script><script src="shell-lyrics.js"></script>
 </body></html>

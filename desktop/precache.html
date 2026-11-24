@@ -1,11 +1,47 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预缓存 · 下载器</title><link rel="stylesheet" href="precache.css"></head><body>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>缓存任务</title><link rel="stylesheet" href="precache.css"></head><body>
 <header class="precache-titlebar">
- <div class="title-left"></div>
- <div class="title-wrap"><strong>预缓存 · 下载器</strong><span class="title-sub">PRECACHE</span></div>
- <div class="title-right"><img src="icons/hard-drive-download.svg" alt=""></div>
+ <button id="close-window" type="button" class="back-button">← 返回</button>
+ <div class="title-wrap"><strong>缓存任务</strong></div>
+ <div class="title-actions"><span id="task-summary" class="task-summary"></span><button id="account" type="button" aria-label="设置与管理" aria-expanded="false" aria-controls="account-menu"><img src="icons/user-round.svg" alt=""></button></div>
+ <div id="account-menu" class="account-menu" hidden><div class="account-menu-heading"><img src="icons/user-round.svg" alt=""><span><strong>设置与管理</strong><small>个性化你的听书体验</small></span></div><button id="menu-speech" type="button">声音</button><button id="menu-layout" type="button">正文整理</button><button id="menu-cache" type="button">缓存与其他</button><button id="menu-tasks" type="button" aria-current="page">缓存任务</button></div>
 </header>
-
 <main class="precache-body">
+ <section class="tasks-section">
+  <div class="tasks-header">
+   <div><span class="eyebrow">CACHE TASKS</span><h1>缓存任务</h1><p>查看本机任务、进度与失败原因。</p></div>
+   <div class="header-actions">
+    <button id="resume-all" type="button" class="outline-btn" hidden><img src="icons/play.svg" alt=""><span>全部继续</span></button>
+    <button id="pause-all" type="button" class="outline-btn"><img src="icons/pause.svg" alt=""><span>全部暂停</span></button>
+   </div>
+  </div>
+
+  <nav class="task-filters" aria-label="任务筛选"><button type="button" data-filter="all" aria-pressed="true">全部</button><button type="button" data-filter="active" aria-pressed="false">进行中</button><button type="button" data-filter="paused" aria-pressed="false">已暂停</button><button type="button" data-filter="failed" aria-pressed="false">失败</button><button type="button" data-filter="completed" aria-pressed="false">已完成</button></nav>
+  <div id="tasks-list" class="tasks-list" role="list"></div>
+  <div id="empty-tasks" class="empty-tasks">暂无预缓存任务 · 在上方选择范围加入队列，或在书架与阅读页点击“缓存”</div>
+
+  <div id="failure-banner" class="failure-banner" hidden>
+   <img src="icons/octagon-alert.svg" alt="">
+   <span id="failure-text"></span>
+  </div>
+ </section>
+ <details id="new-task-panel" class="advanced-panel" open><summary>新建缓存任务</summary>
+ <form id="enqueue-bar" class="enqueue-bar">
+  <label class="enqueue-url">
+   <img src="icons/link.svg" alt="">
+   <input id="task-url" type="url" placeholder="粘贴微信读书书页链接，或自动填入当前打开的书籍…" autocomplete="off">
+  </label>
+  <select id="task-scope" aria-label="缓存范围">
+   <option value="remainder:1">从当前页到书末</option>
+   <option value="chapter:1" selected>缓存本章</option>
+   <option value="chapters:3">连续 3 章</option>
+   <option value="chapters:5">连续 5 章</option>
+   <option value="pages:10">后 10 页</option>
+   <option value="pages:25">后 25 页</option>
+  </select>
+  <button id="add-task" type="submit" class="amber-btn"><img src="icons/arrow-down.svg" alt=""><span>加入下载队列</span></button>
+ </form>
+ </details>
+ <details class="advanced-panel"><summary>缓存空间与设置</summary>
  <section class="storage-meter">
   <div class="meter-row">
    <div class="meter-labels">
@@ -24,39 +60,6 @@
    <span class="legend-item"><i class="sw dark"></i><span id="legend-free">剩余 5.0 GB</span></span>
   </div>
  </section>
-
- <form id="enqueue-bar" class="enqueue-bar">
-  <label class="enqueue-url">
-   <img src="icons/link.svg" alt="">
-   <input id="task-url" type="url" placeholder="粘贴微信读书书页链接，或自动填入当前打开的书籍…" autocomplete="off">
-  </label>
-  <select id="task-scope" aria-label="缓存范围">
-   <option value="chapter:1">缓存本章</option>
-   <option value="chapters:3">连续 3 章</option>
-   <option value="pages:10">后 10 页</option>
-   <option value="pages:25">后 25 页</option>
-  </select>
-  <button id="add-task" type="submit" class="amber-btn"><img src="icons/arrow-down.svg" alt=""><span>加入下载队列</span></button>
- </form>
-
- <section class="tasks-section">
-  <div class="tasks-header">
-   <h2>下载队列</h2>
-   <div class="header-actions">
-    <button id="resume-all" type="button" class="outline-btn" hidden><img src="icons/play.svg" alt=""><span>全部继续</span></button>
-    <button id="pause-all" type="button" class="outline-btn"><img src="icons/pause.svg" alt=""><span>全部暂停</span></button>
-   </div>
-  </div>
-
-  <div id="tasks-list" class="tasks-list" role="list"></div>
-  <div id="empty-tasks" class="empty-tasks">暂无预缓存任务 · 在上方选择范围加入队列，或在书架与阅读页点击“缓存”</div>
-
-  <div id="failure-banner" class="failure-banner" hidden>
-   <img src="icons/octagon-alert.svg" alt="">
-   <span id="failure-text"></span>
-  </div>
- </section>
-
  <section class="cache-settings">
   <div class="settings-row">
    <button id="toggle-wifi" type="button" class="toggle-item" role="switch" aria-checked="true">
@@ -88,8 +91,8 @@
    <span id="fee-note-text">302 / Breeze / Meoo 云端按用量扣费：预缓存会提前合成语音并计费，首次启用时需要确认。本地 Breeze 预缓存免费。</span>
   </div>
  </section>
+ </details>
 </main>
-
 <footer class="precache-statusbar">
  <span id="bar-lamp" class="lamp green"></span>
  <output id="bar-status" role="status" aria-live="polite">IDLE · 暂无进行中的缓存任务</output>

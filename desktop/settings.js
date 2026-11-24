@@ -1,6 +1,6 @@
 'use strict';
-const $=id=>document.getElementById(id),message=text=>{$('status').textContent=text;};
-let config={engine:'system',hasKey:false},breezeVoices=[];
+const $=id=>document.getElementById(id),message=text=>{$('status').textContent=text;if($('cache-status-message'))$('cache-status-message').textContent=text;};
+let config={engine:'system',hasKey:false},breezeVoices=[],voiceSaving=false;
 const presets={'gemini-3.8-flash-tts':{model:'gemini-3.8-flash-tts',voice:'Kore'},doubao:{model:'doubao',voice:'zh_male_beijingxiaoye_emo_v2_mars_bigtts'}};
 const defaultMeooModels=[
  {id:'qwen-audio-3.0-tts-plus',label:'Qwen TTS 3.0 Plus',defaultVoice:'female-warm',voices:[{id:'female-warm',name:'温暖女声',description:'龙安灵心 · 知心温暖音'},{id:'male-bright',name:'开朗男声',description:'龙安鲁风 · 明亮开朗音'}]},
@@ -9,7 +9,8 @@ const defaultMeooModels=[
 let meooModels=defaultMeooModels;
 
 function formatCacheSize(bytes){
- if(!Number.isFinite(bytes)||bytes<=0)return '已缓存约 0 MB';
+ if(!Number.isFinite(bytes)||bytes<0)return '暂无法读取';
+ if(bytes===0)return '已缓存约 0 MB';
  if(bytes>=1024*1024*1024)return `已缓存约 ${(bytes/1024/1024/1024).toFixed(2)} GB`;
  return `已缓存约 ${Math.max(0.1,bytes/1024/1024).toFixed(1)} MB`;
 }
@@ -30,6 +31,7 @@ function engine(value){
  $('cloud-card').classList.toggle('selected',value==='302');
  $('system-card').classList.toggle('selected',value==='system');
  $('cloud-options').hidden=value!=='302';
+ for(const card of document.querySelectorAll('.channel')){const badge=card.querySelector('.current-badge');if(badge)badge.textContent=value===config.engine?'当前使用':'待保存';}
 }
 
 function renderMeooVoices(preferredVoice){
@@ -66,6 +68,7 @@ $('breeze-voice').onchange=showBreezeVoice;
 
 function show(value){
  config=value;
+ $('app-version').textContent=typeof value.version==='string'&&value.version.trim()?value.version:'暂无法读取';
  breezeVoices=value.breeze?.voices||[];
  $('breeze-voice-label').textContent=`声音预设（${breezeVoices.length}款）`;
  $('breeze-voice').replaceChildren();
@@ -81,7 +84,7 @@ function show(value){
 
  $('breeze-api-voice').value=value.breezeAPI?.voice||'voc_xeh3w54cqvnp';
  $('breeze-api-key').value='';
- $('breeze-api-key-state').textContent=value.breezeAPI?.hasKey?'已连接 · 独立密钥已保存':'尚未配置 Breeze 云端 API Key';
+ $('breeze-api-key-state').textContent=value.breezeAPI?.keyFromEnvironment?'正在使用本机环境变量密钥':value.breezeAPI?.hasKey?'独立密钥已保存':'尚未配置 Breeze 云端 API Key';
  if($('breeze-api-lamp'))$('breeze-api-lamp').className='status-lamp '+(value.breezeAPI?.hasKey?'ok':'');
 
  if($('meoo-model')){
@@ -97,7 +100,7 @@ function show(value){
   renderMeooVoices(value.meoo?.voice||'female-warm');
   $('meoo-cookie').value='';
   $('meoo-cookie').type='password';
-  $('meoo-key-state').textContent=value.meoo?.keyFromEnvironment?'已连接 · 正在使用 MEOO_COOKIE 环境变量':value.meoo?.hasKey?'已连接 · 独立 Cookie 已加密保存':'尚未配置 Meoo Cookie';
+  $('meoo-key-state').textContent=value.meoo?.keyFromEnvironment?'正在使用 MEOO_COOKIE 环境变量':value.meoo?.hasKey?'独立 Cookie 已加密保存':'尚未配置 Meoo Cookie';
   if($('meoo-lamp'))$('meoo-lamp').className='status-lamp '+(value.meoo?.hasKey?'ok':'');
  }
 
@@ -113,7 +116,7 @@ function show(value){
  $('custom-model').hidden=$('preset').value!=='custom';
  $('key-state').hidden=false;
  document.querySelector('#cloud-card .channel-desc').textContent=value.hasKey?'云端朗读 · 按用量扣费':'云端朗读 · 请配置密钥 · 按用量扣费';
- $('key-state').textContent=value.keyFromEnvironment?'已连接 · 正在使用本机环境变量密钥':value.hasKey?'已连接 · 密钥已保存':'尚未配置 302 API Key';
+ $('key-state').textContent=value.keyFromEnvironment?'正在使用本机环境变量密钥':value.hasKey?'密钥已保存':'尚未配置 302 API Key';
  if($('cloud-lamp'))$('cloud-lamp').className='status-lamp '+(value.hasKey?'ok':'');
 
  $('rate').value=String(value.rate||1);
@@ -125,19 +128,23 @@ async function request(payload){const result=await window.speechSettings.request
 async function run(button,task){if(button.disabled)return;button.disabled=true;try{await task();}catch(error){message(error.message||'操作未完成，请重试。');}finally{button.disabled=false;}}
 
 async function save(){
+ if(voiceSaving)throw new Error('声音设置正在保存，请稍候。');voiceSaving=true;
+ try{
+ const prepared=await request({action:'prepare-voice'});
  const apiKey=$('key').value.trim(),breezeAPIKey=$('breeze-api-key').value.trim(),meooCookie=$('meoo-cookie')?$('meoo-cookie').value.trim():'';
  $('key').value='';$('breeze-api-key').value='';if($('meoo-cookie'))$('meoo-cookie').value='';
  const result=await request({
-  action:'save',engine:$('engine').value,breezeAPIKey,breezeAPIVoice:$('breeze-api-voice').value.trim(),
+  action:'save',prepareToken:prepared.prepareToken,engine:$('engine').value,breezeAPIKey,breezeAPIVoice:$('breeze-api-voice').value.trim(),
   meooCookie,meooModel:$('meoo-model')?.value||'qwen-audio-3.0-tts-plus',meooVoice:$('meoo-voice')?.value||'female-warm',
   model:$('model').value.trim(),voice:$('voice').value.trim(),apiKey,
   breezeRoot:$('breeze-root').value.trim(),breezeVoiceId:$('breeze-voice').value||undefined,rate:Number($('rate').value)
  });
  show(result);
  return result;
+ }finally{voiceSaving=false;}
 }
 
-$('settings').onsubmit=event=>{event.preventDefault();return run(event.submitter||$('save'),async()=>{const result=await save();message(result.engine==='302'&&!result.hasKey?'设置已保存。请填写 302 API Key 后再试听。':result.engine==='meoo'&&!result.meoo?.hasKey?'设置已保存。请粘贴 Meoo Cookie 后再试听。':'已保存。回到书页点击朗读，正文会自动识别和整理。');});};
+$('settings').onsubmit=event=>{event.preventDefault();return run(event.submitter||$('save'),async()=>{const result=await save();message(result.engine==='302'&&!result.hasKey?'设置已保存。请填写 302 API Key 后再试听。':result.engine==='meoo'&&!result.meoo?.hasKey?'设置已保存。请粘贴 Meoo Cookie 后再试听。':'已保存。返回书页即可使用新声音。');});};
 $('engine-breeze').onchange=()=>engine('breeze');
 $('check-breeze').onclick=()=>run($('check-breeze'),async()=>{const result=await request({action:'check-breeze',breezeRoot:$('breeze-root').value.trim()});$('breeze-state').textContent=result.breeze.detail;if($('breeze-lamp'))$('breeze-lamp').className='status-lamp ok';message('本地资源检查通过。');});
 $('engine-breeze-api').onchange=()=>engine('breeze-api');
@@ -173,22 +180,26 @@ $('sample').onclick=()=>run($('sample'),async()=>{
  show(await request({action:'get'}));
  message('试听播放完成。');
 });
-$('clear-cache').onclick=()=>run($('clear-cache'),async()=>{const result=await request({action:'clear-cache'});$('cache-size').textContent=formatCacheSize(result.cacheBytes);message('音频缓存已清理，当前朗读已停止。');});
-$('clear-key').onclick=()=>run($('clear-key'),async()=>{show(await request({action:'clear-key',engine:$('engine').value}));message(config.keyFromEnvironment?'已移除本机保存项，环境变量中的密钥仍在使用。':'已移除本机保存的密钥。');});
+$('clear-cache').onclick=()=>{if(!window.confirm('清空所有本地音频和正文缓存？当前朗读和预缓存任务会停止。'))return;return run($('clear-cache'),async()=>{const result=await request({action:'clear-cache'});$('cache-size').textContent=formatCacheSize(result.cacheBytes);message('音频缓存已清理，当前朗读已停止。');});};
+$('clear-key').onclick=()=>{const target=$('clear-key-target').value,labels={'302':'302 API Key','breeze-api':'Breeze 云端 API Key',meoo:'Meoo Cookie',layout:'正文 Agent API Key'};if(!Object.hasOwn(labels,target)||!window.confirm(`从本机删除${labels[target]}？`))return;return run($('clear-key'),async()=>{const result=await request(target==='layout'?{action:'clear-layout-key'}:{action:'clear-key',engine:target});if(target==='layout')showAgent(result);else show(result);message(`已移除本机保存的${labels[target]}；环境变量中的凭据不会被删除。`);});};
 void request({action:'get'}).then(show).catch(error=>message(error.message));
 
 function pane(name){
- const agent=name==='layout';
- $('speech-pane').hidden=agent;
+ const agent=name==='layout',cache=name==='cache';
+ $('speech-pane').hidden=agent||cache;
  $('agent-pane').hidden=!agent;
- for(const [id,selected] of [['tab-speech',!agent],['tab-agent',agent]]){
+ $('cache-pane').hidden=!cache;
+ for(const [id,selected] of [['tab-speech',!agent&&!cache],['tab-agent',agent],['tab-cache',cache]]){
   $(id).classList.toggle('selected',selected);
   $(id).setAttribute('aria-pressed',String(selected));
  }
 }
 $('tab-speech').onclick=()=>pane('speech');
 $('tab-agent').onclick=()=>pane('layout');
+$('tab-cache').onclick=()=>pane('cache');
+$('open-cache-manager').onclick=()=>{if(window.speechSettings.openPrecache)window.speechSettings.openPrecache();else message('请从书架打开预缓存管理。');};
 window.speechSettings.onTab?.(pane);
+$('settings-close').onclick=()=>window.close();
 
 let agentBusy=false;
 function showAgent(value){
@@ -198,7 +209,9 @@ function showAgent(value){
  $('agent-key').value='';
  $('agent-key-state').textContent=value.hasKey?'独立密钥已加密保存；留空保留，不会回显。':'尚未保存独立密钥；不会使用 302 语音密钥。';
  $('test-agent').disabled=agentBusy||!value.enabled;
+ if(typeof value.readingFallback==='boolean')$('agent-fallback').hidden=!value.readingFallback;
 }
+window.speechSettings.onLayoutFallback?.(value=>{$('agent-fallback').hidden=value!==true;});
 const agentMessage=text=>{$('agent-status').textContent=text;};
 async function agentRun(button,task){
  if(button.disabled||agentBusy)return;
@@ -215,5 +228,6 @@ async function saveAgent(){
 $('agent-enabled').onchange=()=>{$('test-agent').disabled=agentBusy||!$('agent-enabled').checked;};
 $('agent-form').onsubmit=event=>{event.preventDefault();return agentRun(event.submitter||$('save-agent'),async()=>{const value=await saveAgent();agentMessage(value.enabled?'Agent 已启用。返回书页点击朗读即可自动整理。':'Agent 已关闭，使用本地自动排版。');});};
 $('test-agent').onclick=()=>agentRun($('test-agent'),async()=>{const value=await saveAgent();if(!value.enabled)throw new Error('请先启用 Agent。');agentMessage('正在向当前服务发送示例断行，可能产生文本模型费用…');const result=await request({action:'test-layout'});$('agent-result').hidden=false;$('agent-result').value=result.text;agentMessage('连接与排版计划校验通过。');});
-$('clear-agent-key').onclick=()=>agentRun($('clear-agent-key'),async()=>{showAgent(await request({action:'clear-layout-key'}));agentMessage('已清除独立 Agent 密钥，302 语音设置保留。');});
+$('agent-fallback-test').onclick=()=>$('test-agent').onclick();
+$('clear-agent-key').onclick=()=>{if(!window.confirm('从本机删除正文 Agent API Key？'))return;return agentRun($('clear-agent-key'),async()=>{showAgent(await request({action:'clear-layout-key'}));agentMessage('已清除独立 Agent 密钥，302 语音设置保留。');});};
 void request({action:'get-layout'}).then(showAgent).catch(error=>agentMessage(error.message));

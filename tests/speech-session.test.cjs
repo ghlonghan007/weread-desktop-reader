@@ -6,7 +6,7 @@ const url='https://weread.qq.com/web/reader/testbook';
 async function setup(t,{synthesize,readAhead}={}){
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'weread-session-test-'));
  const calls=[],played=[],statuses=[];let notifyPlaying;const ready=new Promise(resolve=>notifyPlaying=resolve);
- const player={paused:false,pause(){this.paused=true;},resume(){this.paused=false;},stop(){this.finish?.();this.finish=null;},play(data){played.push(data.toString());notifyPlaying();return new Promise(resolve=>this.finish=resolve);}};
+ const player={paused:false,pause(){this.paused=true;},resume(){this.paused=false;},setRate(rate){this.rate=rate;},stop(){this.finish?.();this.finish=null;},play(data,options){this.options=options;played.push(data.toString());notifyPlaying();return new Promise(resolve=>this.finish=resolve);}};
  const service=new SpeechSession({cache:new AudioCache({dir}),settings:{public:()=>({engine:'302',hasKey:true,model:'doubao',voice:'test'}),getKey:()=> 'key'},player,status:s=>statuses.push(s),synthesize:synthesize|| (async request=>{calls.push(request.text);return Buffer.from(request.text);}),readAhead});
  t.after(async()=>{service.cancel();await service.cache.tail;await fs.rm(dir,{force:true,recursive:true});});return {service,player,calls,played,statuses,ready};
 }
@@ -20,6 +20,32 @@ test('合成完成不等于播完，实际播放器结束后才返回',async(t)=
  const playing=h.service.speak({url,token:1,index:0,rate:1}).then(()=>done=true);await h.ready;
  assert.equal(done,false);assert.deepEqual(h.played,['第一页。']);h.player.finish();await playing;assert.equal(done,true);
 });
+test('只听缓存时从磁盘播放，翻页后遇到缺段也不合成或另起预取',async t=>{
+ const {PersistentAudioStore}=require('../desktop/book-cache.cjs'),{wave}=require('./helpers/audio.cjs');
+ const {bookIdentity}=require('../desktop/policy.cjs'),{splitAudioText}=require('../desktop/audio-cache.cjs');
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'weread-cached-only-'));
+ t.after(()=>fs.rm(dir,{force:true,recursive:true}));
+ const store=new PersistentAudioStore({dir,getCapBytes:()=>10*1024*1024});
+ let scans=0;
+ const h=await setup(t,{readAhead:async function*(){scans++;}});
+ h.service.cache.persistentStore=store;
+ const first='缓存任务已经生成的第一页。',next='甲'.repeat(600)+'。后半段还在排队。';
+ const audio=wave(1),identity={book:bookIdentity(url),engine:'302',model:'doubao',voice:'test'};
+ for(const text of [first,next]){
+  await store.savePage({url,text,rawText:text});
+  await store.writeAudio({...identity,text:splitAudioText(text)[0]},audio);
+ }
+ h.player.play=async data=>{h.played.push(data);};
+ await h.service.begin({url,text:first,token:1,cachedOnly:true});
+ await h.service.speak({url,token:1,index:0});
+ await h.service.begin({url,text:next,token:2,continuous:true});
+ await h.service.speak({url,token:2,index:0});
+ await assert.rejects(h.service.speak({url,token:2,index:1}),/缓存/);
+ await h.service.waitForPrefetch();
+ assert.deepEqual(h.played,[audio,audio]);
+ assert.deepEqual(h.calls,[]);
+ assert.equal(scans,0);
+});
 test('播放时依次准备2–6页，第4页仅新增7–10页，已合成页不重复付费',async(t)=>{
  const reads=[];
  const readAhead=async function*({page,last}){reads.push([page,last]);for(let n=page+1;n<=last;n++)yield {number:n,url,text:`第${n}页。`};};
@@ -32,6 +58,7 @@ test('暂停发生在合成期间，音频就绪仍保持暂停',async(t)=>{
  await h.service.begin({url,text:'测试。',token:1});const playing=h.service.speak({url,token:1,index:0,rate:1});await settle();h.service.pause();release();
  await h.ready;assert.equal(h.player.paused,true);h.service.resume();assert.equal(h.player.paused,false);h.player.finish();await playing;
 });
+test('合成期间暂停并调整倍速，生成完成仍保持暂停且使用新倍速',async t=>{let release;const h=await setup(t,{synthesize:()=>new Promise(resolve=>release=()=>resolve(Buffer.from('sample')))});await h.service.begin({url,text:'测试。',token:1});const playing=h.service.speak({url,token:1,index:0,rate:1});await settle();h.service.pause();h.service.setRate(1.6);release();await h.ready;assert.equal(h.player.paused,true);assert.equal(h.player.options.rate,1.6);h.player.finish();await playing;});
 test('停止后旧生成结果不能播放；错误页token、越界段号和任意URL被拒绝',async(t)=>{
  let release;const h=await setup(t,{synthesize:()=>new Promise(resolve=>release=()=>resolve(Buffer.from('old')))});
  await h.service.begin({url,text:'测试。',token:1});const playing=h.service.speak({url,token:1,index:0,rate:1});const rejected=assert.rejects(playing);await settle();h.service.cancel();release();await rejected;
@@ -72,5 +99,45 @@ test('手动翻到已缓存页后立即开播，不为补齐更远一页再次�
 
 test('Breeze所选声音进入合成与缓存身份，换预设不复用旧页音频',async t=>{const h=await setup(t),{getVoice}=require('../desktop/breeze-voices.cjs');let selected=getVoice('night-f');h.service.settings.public=()=>({engine:'breeze'});h.service.breezeVoice=()=>selected;await h.service.begin({url,text:'当前页。',token:1});await h.service.waitForPrefetch();assert.equal(h.service.session.config.voice,selected.cacheVoice);assert.equal(h.service.session.pages.get(1).identities[0].voice,selected.cacheVoice);selected=getVoice('steady-m');await h.service.begin({url,text:'当前页。',token:2,continuous:true});await h.service.waitForPrefetch();assert.equal(h.calls.length,2);assert.equal(h.service.session.config.voice,selected.cacheVoice);});
 
-test('缓存进度区分已读取正文和实际已完成音频段',async t=>{const h=await setup(t,{readAhead:async function*(){yield {number:2,url,text:'第二页。'};}});await h.service.begin({url,text:'第一页。',token:1});await h.service.waitForPrefetch();const p=h.service.progress();assert.equal(p.readySegments,2);assert.equal(p.totalSegments,2);assert.equal(p.readyPages.length,2);});
+test('缓存进度区分已读取正文和实际已完成音频段',async t=>{const h=await setup(t,{readAhead:async function*(){yield {number:2,url,text:'第二页。'};}});await h.service.begin({url,text:'第一页。',token:1});await h.service.waitForPrefetch();const p=h.service.progress();assert.equal(p.readySegments,2);assert.equal(p.totalSegments,2);assert.deepEqual(p.knownPageNumbers,[1,2]);assert.deepEqual(p.readyPages,[1,2]);assert.equal(p.pageId,h.service.timeline().id);h.service.cancel();assert.deepEqual(h.service.progress().knownPageNumbers,[]);assert.equal(h.service.progress().pageId,null);});
 test('停止后明确报告保留的真实音频段供再次点击直接朗读',async t=>{const h=await setup(t);await h.service.begin({url,text:'有缓存的本页。',token:1});await h.service.waitForPrefetch();h.service.cancel();assert.equal(h.service.progress().retainedSegments,1);});
+
+test('后续音频失败后由用户重试，只重做缺失音频并恢复扫描',async t=>{
+ const attempts=[];let fail=true;
+ const h=await setup(t,{synthesize:async request=>{attempts.push(request.text);if(request.text==='第2页。'&&fail)throw new Error('服务暂不可用');return Buffer.from(request.text);},readAhead:async function*({page,last}){for(let n=page+1;n<=last;n++)yield {number:n,url,text:`第${n}页。`};}});
+ await h.service.begin({url,text:'第1页。',token:1});await h.service.waitForPrefetch();assert.equal(h.service.progress().blocked,true);
+ const id=h.service.timeline().id;await assert.rejects(h.service.retryAhead('stale'),/状态已变化/);const before=attempts.filter(text=>text==='第1页。').length;fail=false;await h.service.retryAhead(id);await h.service.waitForPrefetch();
+ assert.equal(h.service.progress().blocked,false);assert.deepEqual(h.service.progress().readyPages,[1,2,3,4,5,6]);assert.equal(attempts.filter(text=>text==='第1页。').length,before);assert.equal(attempts.filter(text=>text==='第2页。').length,2);
+});
+
+test('后续缓存重试仍失败时保留错误且不隐式重复请求',async t=>{
+ let count=0;const h=await setup(t,{synthesize:async request=>{if(request.text==='第2页。'){count++;throw new Error('服务暂不可用');}return Buffer.from(request.text);},readAhead:async function*(){yield {number:2,url,text:'第2页。'};}});
+ await h.service.begin({url,text:'第1页。',token:1});await h.service.waitForPrefetch();await assert.rejects(h.service.retryAhead(h.service.timeline().id),/后续音频生成已停止/);assert.equal(h.service.progress().blocked,true);assert.equal(count,2);
+});
+
+test('后续页读取失败后可手动恢复扫描且不会重新生成已有音频',async t=>{
+ let broken=true,reads=0;const h=await setup(t,{readAhead:async function*(){reads++;if(broken)throw new Error('页面读取失败');yield {number:2,url,text:'第2页。'};}});
+ await h.service.begin({url,text:'第1页。',token:1});await h.service.waitForPrefetch();assert.equal(h.service.progress().blocked,true);broken=false;await h.service.retryAhead(h.service.timeline().id);await h.service.waitForPrefetch();assert.equal(reads,2);assert.deepEqual(h.calls,['第1页。','第2页。']);assert.equal(h.service.progress().blocked,false);
+});
+
+test('当前音频未就绪时发布真实准备状态，暂停和完成后正确更新',async t=>{let release;const h=await setup(t,{synthesize:()=>new Promise(resolve=>release=()=>resolve(Buffer.from('sample')))});await h.service.begin({url,text:'测试正文。',token:11});const playing=h.service.speak({url,token:11,index:0});await settle();assert.equal(h.service.timeline().preparing,true);h.service.pause();assert.equal(h.service.timeline().paused,true);assert.equal(h.service.timeline().preparing,true);release();await h.ready;assert.equal(h.service.timeline().preparing,false);assert.equal(h.player.paused,true);h.player.finish();await playing;});
+test('当前音频生成失败后清除准备状态，停止后不发布旧状态',async t=>{let reject;const h=await setup(t,{synthesize:()=>new Promise((_resolve,fail)=>reject=fail)});await h.service.begin({url,text:'失败测试。',token:12});const playing=h.service.speak({url,token:12,index:0});const failed=assert.rejects(playing,/生成失败/);await settle();assert.equal(h.service.timeline().preparing,true);reject(new Error('生成失败'));await failed;assert.equal(h.service.timeline().preparing,false);h.service.cancel();assert.equal(h.service.timeline(),null);});
+
+test('预读按连续可播放时长补齐，缓冲足够时暂缓后续合成',async t=>{
+ const {wave}=require('./helpers/audio.cjs');
+ const generated=[];
+ const h=await setup(t,{
+  synthesize:async ({text})=>{generated.push(text);return wave(35);},
+  readAhead:async function*(){for(let number=2;number<=4;number++)yield {number,url,text:'后续第'+number+'页。'};}
+ });
+ await h.service.begin({url,text:'当前第一页。',token:1});
+ await h.service.waitForPrefetch();
+ assert.deepEqual(generated,['当前第一页。','后续第2页。']);
+ const playing=h.service.speak({url,token:1,index:0,rate:1});
+ await h.ready;
+ h.service.audioProgress({meta:h.player.options.meta,time:15,duration:35});
+ await h.service.waitForPrefetch();
+ assert.deepEqual(generated,['当前第一页。','后续第2页。','后续第3页。']);
+ h.player.finish();
+ await playing;
+});
