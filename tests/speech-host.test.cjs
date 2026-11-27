@@ -359,3 +359,43 @@ test('从桌面书籍详情同步真实落盘的音频，生成手机链接和�
  assert.equal(session.pages[0].segments[0].text,text);
  assert.equal(session.pages[0].segments[0].ready,true);
 });
+
+test('缓存设置启用后台同步后自动发布已有书籍，拒绝阅读网页发起配置',async t=>{
+ const {setTimeout:delay}=require('node:timers/promises');
+ const {BookCacheManager}=require('../desktop/book-cache.cjs');
+ const {createMobileSyncServer}=require('../sync/mobile-sync-server.cjs');
+ const {mobileBookID}=require('../desktop/mobile-sync-client.cjs');
+ const {wave}=require('./helpers/audio.cjs');
+ let manager;
+ class FixtureManager extends BookCacheManager{constructor(options){super(options);manager=this;}}
+ const h=await setup(t,{BookCacheClass:FixtureManager});
+ const adminKey='fixture-auto-sync-secret-1234';
+ const server=createMobileSyncServer({directory:path.join(h.dir,'auto-server'),adminKey,libraryPassphrase:'fixture-private-library'});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>server.close());
+ const origin='http://127.0.0.1:'+server.address().port;
+ h.host.openSettings('cache');
+ const update=h.ipc.handlers.get('reader:speech-settings');
+ const event=h.event(h.modal().webContents);
+ await update(event,{action:'save',engine:'302',model:'doubao',voice:'test',apiKey:'fixture-only'});
+ const book='/web/reader/book',text='自动同步测试用正文。';
+ await manager.store.savePage({url:h.url,title:'测试书',chapter:'第一章',text});
+ await manager.store.writeAudio({book,chapter:'第一章',text,engine:'302',model:'doubao',voice:'test'},wave());
+ const request={action:'save-mobile-auto',enabled:true,origin,key:adminKey};
+ assert.equal((await update(h.event(h.view.webContents),request)).ok,false);
+ const enabled=await update(event,request);
+ assert.equal(enabled.ok,true,enabled.error);
+ assert.equal(enabled.hasKey,true);
+ const resource=origin+'/api/sync/books/'+mobileBookID(book)+'/manifest';
+ let publication;
+ for(let attempts=0;attempts<100;attempts++){
+  const response=await fetch(resource,{headers:{Authorization:'Bearer '+adminKey}});
+  if(response.ok){publication=await response.json();break;}
+  await delay(50);
+ }
+ assert.ok(publication);
+ assert.equal(publication.pages[0].segments[0].text,text);
+ assert.equal(publication.pages[0].segments[0].ready,true);
+ assert.equal((await update(event,{action:'save-mobile-auto',enabled:false})).status.enabled,false);
+ assert.equal(fs.readFileSync(path.join(h.dir,'mobile-sync.json'),'utf8').includes(adminKey),false);
+});

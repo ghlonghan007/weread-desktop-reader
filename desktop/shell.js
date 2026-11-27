@@ -294,6 +294,7 @@ async function showMobileListen(target){
   if(version!==mobileRequest)return;
   $('mobile-listen-origin').value=settings?.origin||'';
   $('mobile-listen-key').placeholder=settings?.hasKey?'已保存的密钥':'填写服务管理员密钥';
+  $('mobile-listen-start').textContent=settings?.auto?(settings.library?'显示历史书架地址':'显示本书续读地址'):'同步并生成地址';
  }catch{
   if(version===mobileRequest)$('mobile-listen-status').textContent='同步设置暂时无法读取。';
  }finally{if(version===mobileRequest)$('mobile-listen-start').disabled=mobileSyncBusy;}
@@ -316,7 +317,7 @@ async function syncMobileListen(event){
   $('mobile-listen-key').value='';
   $('mobile-listen-form').hidden=true;
   $('mobile-listen-address').hidden=false;
-  $('mobile-listen-status').textContent='用手机扫码或打开地址继续读。';
+  $('mobile-listen-status').textContent=result.library?'手机打开固定地址，在历史书架选书。':'用手机打开地址继续读。';
   $('mobile-listen-copy').focus();
  }catch(error){
   if(version===mobileRequest)$('mobile-listen-status').textContent=error.message||'手机同步未完成。';
@@ -824,4 +825,4 @@ function openCacheScope(book,returnFocus=$('detail-cache-more')){scopeBook=book;
 function closeCacheScope(focus=true){scopeRequest++;scopeBook=null;$('cache-scope-overlay').hidden=true;if(focus&&scopeReturnFocus?.isConnected)scopeReturnFocus.focus();scopeReturnFocus=null;}
 $('cache-scope-close').onclick=$('cache-scope-cancel').onclick=()=>closeCacheScope();
 $('cache-scope-overlay').onkeydown=event=>{if(event.key==='Escape'){event.preventDefault();closeCacheScope();}else if(event.key==='Tab'){const controls=[...$('cache-scope-overlay').querySelectorAll('button:not(:disabled),input:not(:disabled)')];const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};
-$('cache-scope-start').onclick=async()=>{if(scopeBusy||!scopeBook)return;scopeBusy=true;const request=scopeRequest,book=scopeBook,chosen=[...document.querySelectorAll('input[name="cache-scope"]')].find(option=>option.checked)?.value,count=chosen==='5'?5:1,mode=chosen==='remainder'?'remainder':count===1?'chapter':'chapters';$('cache-scope-start').disabled=true;$('cache-scope-error').textContent='正在加入缓存任务…';const result=await enqueueBookCache(book,{openWindow:false,scope:{mode,count}});scopeBusy=false;if(request!==scopeRequest){if(scopeBook){$('cache-scope-start').disabled=false;$('cache-scope-error').textContent='';}return;}$('cache-scope-start').disabled=false;if(result.ok){closeCacheScope();const output=detailBook===book?$('detail-action-status'):$('library-action-status');output.dataset.state='success';output.textContent=mode==='remainder'?'已加入缓存任务：从当前页到书末。':`已加入缓存任务：接下来 ${count} 章。`;}else $('cache-scope-error').textContent=result.error||'未能加入缓存任务。';};
+$('cache-scope-start').onclick=async()=>{if(scopeBusy||!scopeBook)return;scopeBusy=true;const request=scopeRequest,book=scopeBook,chosen=[...document.querySelectorAll('input[name="cache-scope"]')].find(option=>option.checked)?.value,count=chosen==='5'?5:1,mode=['book','remainder'].includes(chosen)?chosen:count===1?'chapter':'chapters';$('cache-scope-start').disabled=true;$('cache-scope-error').textContent='正在加入缓存任务…';const result=await enqueueBookCache(book,{openWindow:false,scope:{mode,count}});scopeBusy=false;if(request!==scopeRequest){if(scopeBook){$('cache-scope-start').disabled=false;$('cache-scope-error').textContent='';}return;}$('cache-scope-start').disabled=false;if(result.ok){closeCacheScope();const output=detailBook===book?$('detail-action-status'):$('library-action-status');output.dataset.state='success';output.textContent=mode==='book'?'已加入整本缓存任务。':mode==='remainder'?'已加入缓存任务：从当前页到书末。':`已加入缓存任务：接下来 ${count} 章。`;}else $('cache-scope-error').textContent=result.error||'未能加入缓存任务。';};

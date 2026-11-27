@@ -9,9 +9,13 @@
  const reader = element('reader');
  const segments = element('segments');
  const contents = element('contents');
- const key = new URLSearchParams(location.hash.slice(1)).get('key') || '';
+ const link = new URLSearchParams(location.hash.slice(1));
+ const key = link.get('key') || '';
+ const book = /^\/book\/([A-Za-z0-9_-]{1,128})$/.exec(location.pathname)?.[1];
+ const suffix = book ? '?' + new URLSearchParams({book}) : '';
+ const credentials = book ? 'same-origin' : 'omit';
  const validKey = /^[A-Za-z0-9_-]{43}$|^[A-Za-z0-9_-]{1,128}\.[A-Za-z0-9_-]{1,128}$/.test(key);
- const headers = {Authorization: 'Bearer ' + key};
+ const headers = book ? {} : {Authorization: 'Bearer ' + key};
  let publication = null;
  let stream = null;
  let position = {page: 0, segment: 0};
@@ -27,9 +31,11 @@
  let lastSynced = '';
  let remoteVersion = '';
  let lastTick = 0;
+ let pendingRevision = null;
+ let refreshing = false;
 
- function readSession() {
-  return fetch('/api/session', {headers, cache: 'no-store', credentials: 'omit', redirect: 'error'});
+ function readSession(method='GET') {
+  return fetch('/api/session' + suffix, {method, headers, cache: 'no-store', credentials, redirect: 'error'});
  }
 
  function expired(status) {
@@ -38,6 +44,8 @@
 
  function resetReader(message, retry = false) {
   publication = null;
+  pendingRevision = null;
+  element('mobile-cache-state').textContent = '';
   stream = null;
   pendingSeek = null;
   mediaReady = editingSeek = false;
@@ -162,9 +170,9 @@
      continue;
     }
     try {
-     const response = await fetch('/api/progress', {
+     const response = await fetch('/api/progress' + suffix, {
       method: 'POST', headers: {...headers, 'Content-Type': 'application/json'},
-      credentials: 'omit', redirect: 'error', keepalive: true,
+      credentials, redirect: 'error', keepalive: true,
       body: JSON.stringify({...checkpoint, revision: origin.revision})
      });
      if (publication !== origin) return;
@@ -254,6 +262,14 @@
   return next ? {page: page + offset, segment: offset > 0 ? 0 : next.length - 1} : null;
  }
 
+ const pageCached = page => page?.segments.every(segment=>segment.ready===true);
+ function applyCacheState() {
+  if(!publication)return;
+  const count=pendingRevision?.cached ?? publication.pages.filter(pageCached).length;
+  const page=publication.pages[position.page];
+  const status=pageCached(page)?'本页已缓存':'本页音频未缓存完整';
+  element('mobile-cache-state').textContent=[status,'已缓存 '+count+' 页',pendingRevision?'有新书页，暂停后加载':''].filter(Boolean).join(' · ');
+ }
  function applyPage() {
   const {page} = position;
   const data = publication.pages[page];
@@ -261,6 +277,7 @@
   element('page-position').textContent = '第 ' + (page + 1) + ' / ' + publication.pages.length + ' 页';
   element('previous-page').disabled = page === 0;
   element('next-page').disabled = page + 1 >= publication.pages.length;
+  applyCacheState();
   const fragment = document.createDocumentFragment();
   for (const [index, segment] of data.segments.entries()) {
    const item = document.createElement('button');
@@ -291,9 +308,8 @@
    const label = document.createElement('span');
    const range = document.createElement('small');
    label.textContent = chapter.title;
-   range.textContent = chapter.start === chapter.end
-    ? '第 ' + (chapter.start + 1) + ' 页'
-    : '第 ' + (chapter.start + 1) + '–' + (chapter.end + 1) + ' 页';
+   const cached=publication.pages.slice(chapter.start,chapter.end+1).filter(pageCached).length;
+   range.textContent = cached ? '已缓存 '+cached+' 页' : '第 '+(chapter.start+1)+' 页';
    button.type = 'button';
    button.className = 'chapter-entry';
    button.append(label, range);
@@ -365,7 +381,7 @@
  function loadStream() {
   controls.hidden = !stream;
   if (!stream) return;
-  const query = new URLSearchParams({key});
+  const query = new URLSearchParams(book ? {book} : {key});
   if (typeof publication.revision === 'string') query.set('revision', publication.revision);
   audio.setAttribute('src', '/api/stream?' + query);
  }
@@ -386,8 +402,36 @@
     && page.segments.every(segment => typeof segment?.text === 'string' && typeof segment.ready === 'boolean'));
  }
 
+ function installPublication(value,preserved=null){
+  pendingRevision = null;
+  publication = value;
+  stream = streamFrom(value);
+  stale = false;
+  lastTick = 0;
+  const publishedId = typeof value.id === 'string' ? value.id : '';
+  checkpointKey = publishedId ? 'weread-mobile:' + publishedId + ':' + (value.revision || '') : '';
+  const remote = positionFrom(value.progress);
+  remoteVersion = checkpointVersion(remote && value.progress);
+  const local = localPosition();
+  const publishedStart = remote || positionFrom(value.start) || {page: 0, segment: 0, time: 0};
+  const replayPending = !preserved && value.sync === true && local?.pendingAgainst === remoteVersion;
+  const samePage = preserved?.pageId ? value.pages.findIndex(page=>page.id===preserved.pageId) : -1;
+  const sameSegment = samePage>=0 ? value.pages[samePage].segments.findIndex(segment=>segment.id===preserved.segmentId) : -1;
+  const mapped = sameSegment>=0 ? positionFrom({page:samePage,segment:sameSegment,time:preserved.time}) : null;
+  const start = mapped || (replayPending ? local.checkpoint : remote || local?.checkpoint || publishedStart);
+  lastSynced = signature(replayPending ? publishedStart : start);
+  document.title = value.title;
+  element('book-title').textContent = value.title;
+  applyContents();
+  syncFeedback();
+  element('session-state').hidden = true;
+  contents.hidden = reader.hidden = element('player').hidden = false;
+  loadStream();
+  selectPosition(start, {sync: replayPending, render: true});
+ }
+
  async function loadSession() {
-  if (!validKey) {
+  if (!book && !validKey) {
    resetReader('请从桌面端打开有效的听读分享链接。');
    return;
   }
@@ -395,7 +439,7 @@
   try {
    const response = await readSession();
    if (expired(response.status)) {
-    resetReader('这个听读链接已结束或失效。');
+    resetReader(book ? '请返回历史书架登录或重新选书。' : '这个听读链接已结束或失效。');
     return;
    }
    if (!response.ok) throw new Error('session');
@@ -404,30 +448,32 @@
     resetReader('这本书暂无可读的内容。');
     return;
    }
-   publication = value;
-   stream = streamFrom(value);
-   stale = false;
-   lastTick = 0;
-   const publishedId = typeof value.id === 'string' ? value.id : '';
-   checkpointKey = publishedId ? 'weread-mobile:' + publishedId + ':' + (value.revision || '') : '';
-   const remote = positionFrom(value.progress);
-   remoteVersion = checkpointVersion(remote && value.progress);
-   const local = localPosition();
-   const publishedStart = remote || positionFrom(value.start) || {page: 0, segment: 0, time: 0};
-   const replayPending = value.sync === true && local?.pendingAgainst === remoteVersion;
-   const start = replayPending ? local.checkpoint : remote || local?.checkpoint || publishedStart;
-   lastSynced = signature(replayPending ? publishedStart : start);
-   document.title = value.title;
-   element('book-title').textContent = value.title;
-   applyContents();
-   syncFeedback();
-   element('session-state').hidden = true;
-   contents.hidden = reader.hidden = element('player').hidden = false;
-   loadStream();
-   selectPosition(start, {sync: replayPending, render: true});
+   installPublication(value);
   } catch {
    resetReader('暂时无法连接听读服务。', true);
   }
+ }
+
+ async function refreshCachedPages(){
+  if(!publication?.revision||refreshing||stale||document.hidden)return;
+  const origin=publication;
+  refreshing=true;
+  try{
+   const head=await readSession('HEAD');
+   if(!head.ok||publication!==origin)return;
+   const revision=head.headers?.get('x-weread-revision');
+   if(!revision||revision===origin.revision)return;
+   const count=Number(head.headers.get('x-weread-cached-pages'));
+   pendingRevision={cached:Number.isSafeInteger(count)&&count>=0?count:null};
+   applyCacheState();
+   if(!audio.paused)return;
+   const response=await readSession();
+   if(!response.ok||publication!==origin)return;
+   const value=await response.json();
+   if(!validPublication(value)||publication!==origin||value.revision===origin.revision||!audio.paused)return;
+   const page=origin.pages[position.page];
+   installPublication(value,{pageId:page.id,segmentId:page.segments[position.segment].id,time:currentPosition()?.time});
+  }catch{}finally{refreshing=false;}
  }
 
  element('previous-page').onclick = () => goToPage(-1);
@@ -480,6 +526,7 @@
   followAudio();
   updateAudioControls();
   savePosition(true);
+  if(pendingRevision)void refreshCachedPages();
  });
  audio.addEventListener('ended', () => {
   if (!publication || !stream || stale || !cueFor()) return;
@@ -512,5 +559,95 @@
  });
  window.addEventListener('online', () => savePosition(true));
  window.addEventListener('pagehide', () => savePosition(true));
- void loadSession();
+ async function showLibrary() {
+  element('session-state').hidden = true;
+  element('library').hidden = false;
+  document.title = '历史书架 · 随身听读';
+  const form = element('library-login');
+  const list = element('library-books');
+  const logout = element('library-logout');
+  const label = element('library-status');
+  const password = element('library-passphrase');
+
+  async function loadBooks() {
+   label.textContent = '正在读取书架…';
+   const response = await fetch('/api/library', {cache: 'no-store', redirect: 'error'});
+   if (response.status === 401) {
+    form.hidden = false;
+    label.textContent = '';
+    return;
+   }
+   if (!response.ok) throw new Error('书架暂不可用，请稍后刷新。');
+   const {books} = await response.json();
+   form.hidden = true;
+   logout.hidden = false;
+   const items = document.createDocumentFragment();
+   for (const entry of books) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(entry.id)) continue;
+    const item = document.createElement('li');
+    const anchor = document.createElement('a');
+    const title = document.createElement('strong');
+    const detail = document.createElement('small');
+    anchor.href = '/book/' + entry.id;
+    title.textContent = entry.title;
+    detail.textContent = [entry.chapter || (entry.listeningAt ? '继续听读' : '已同步'),
+      Number.isSafeInteger(entry.cachedPages) ? '已缓存 '+entry.cachedPages+' 页' : ''].filter(Boolean).join(' · ');
+    anchor.append(title, detail);
+    item.append(anchor);
+    items.append(item);
+   }
+   list.replaceChildren(items);
+   label.textContent = list.children.length ? '' : '桌面的已缓存书籍同步后会出现在这里。';
+  }
+
+  form.onsubmit = async event => {
+   event.preventDefault();
+   const button = form.querySelector('button');
+   if (button.disabled) return;
+   button.disabled = true;
+   try {
+    const body = JSON.stringify({passphrase: password.value});
+    password.value = '';
+    const response = await fetch('/api/library/login', {
+     method: 'POST', headers: {'Content-Type': 'application/json'}, body, redirect: 'error'
+    });
+    if (response.status === 401) throw new Error('口令不正确，请重试。');
+    if (response.status === 429) throw new Error('尝试次数过多，请稍后再试。');
+    if (!response.ok) throw new Error('登录未完成，请稍后再试。');
+    await loadBooks();
+   } catch (error) {
+    label.textContent = error.message;
+   } finally {
+    button.disabled = false;
+   }
+  };
+
+  logout.onclick = async () => {
+   try {
+    const response = await fetch('/api/library/logout', {method: 'POST', redirect: 'error'});
+    if (!response.ok) throw new Error();
+    list.replaceChildren();
+    logout.hidden = true;
+    form.hidden = false;
+    label.textContent = '';
+   } catch {
+    label.textContent = '暂时无法退出，请稍后再试。';
+   }
+  };
+
+  try {
+   await loadBooks();
+  } catch {
+   label.textContent = '书架暂不可用，请稍后刷新。';
+  }
+ }
+
+ if (book || link.has('key')) {
+  element('back-library').hidden = !book;
+  void loadSession();
+  window.setInterval?.(refreshCachedPages,10000);
+  document.addEventListener('visibilitychange',refreshCachedPages);
+ } else {
+  void showLibrary();
+ }
 })();

@@ -614,3 +614,32 @@ test('从当前页到书末跨章节及旧页数上限，恢复时跳过已完�
  await assert.rejects(collect({anchorText:'找不到的正文',skipAnchor:true}),/未能确认原书页/);
  assert.equal(closed,3);
 });
+
+test('整本模式从中间页确认书首，随后连续缓存到真实书末',async()=>{
+ const url='https://weread.qq.com/web/reader/book';
+ const lines=['开头的内容写着清晨露水。','中间一页写着沿街商铺。','末尾的内容是日落归途。'];
+ let index=1,rewound=0;
+ const crawl=createBookCrawler({
+  open:async()=>({}),close:async()=>{},delay:async()=>{},settle:async()=>{},
+  advance:async()=>{index++;},
+  retreat:async()=>{rewound++;index--;},
+  inspect:async()=>({status:'ready',url,text:lines[index],chapter:'章'+index,nextFound:index<2,navigation:{previousFound:index>0,bookStart:index===0,bookEnd:index===2}})
+ });
+ const seen=[];
+ for await(const page of crawl({url,scope:{mode:'book'}}))seen.push(page.text);
+ assert.equal(rewound,1);
+ assert.deepEqual(seen,lines);
+});
+
+test('整本缓存尚未确认书首或书末时失败，不虚报完成',async()=>{
+ const url='https://weread.qq.com/web/reader/book';
+ for(const begin of [false,true]){
+  const crawl=createBookCrawler({
+   open:async()=>({}),close:async()=>{},delay:async()=>{},settle:async()=>{},
+   advance:async()=>{},retreat:async()=>{},
+   inspect:async()=>({status:'ready',url,text:'示例正文段落有足够内容。',nextFound:false,navigation:{bookStart:begin,previousFound:false,bookEnd:false}})
+  });
+  async function collect(){for await(const _ of crawl({url,scope:{mode:'book'}})){}}
+  await assert.rejects(collect(),begin?/书末/:/书首/);
+ }
+});

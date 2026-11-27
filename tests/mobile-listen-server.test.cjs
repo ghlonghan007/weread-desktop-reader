@@ -247,3 +247,94 @@ test('单一音频流跨书页、支持拖动，遇到缓存缺口停止且重�
   assert.equal((await request(reopened, resource)).status, 409);
   assert.equal((await request(reopened, '/api/stream?key=' + key + '&revision=' + atGap.data.revision)).status, 404);
 });
+
+test('私有书架使用独立口令和持久会话，单书链接无法列出历史', async t => {
+  const { close, start } = await fixture(t);
+  await close();
+  const libraryPassphrase = 'fixture-library-passphrase';
+  let url = await start({ libraryPassphrase });
+  await upload(url);
+  const shared = await publish(url);
+  assert.equal((await request(url, '/api/library')).status, 401);
+  assert.equal((await request(url, '/api/library', { key: shared.data.key })).status, 401);
+  const login = body => request(url, '/api/library/login', {
+    method: 'POST', body: { passphrase: body }, headers: { 'Content-Type': 'application/json' }
+  });
+  assert.equal((await login(adminKey)).status, 401);
+  const signedIn = await login(libraryPassphrase);
+  assert.equal(signedIn.status, 200);
+  const setCookie = signedIn.headers['set-cookie'][0];
+  assert.match(setCookie, /HttpOnly; Secure; SameSite=Strict; Max-Age=/);
+  const headers = { Cookie: setCookie.split(';')[0] };
+  assert.equal((await request(url, '/api/session?book=' + book)).status, 401);
+  const library = await request(url, '/api/library', { headers });
+  assert.equal(library.status, 200);
+  assert.deepEqual(library.data.books.map(entry => [entry.id, entry.title]), [[book, manifest.title]]);
+  assert.ok(!JSON.stringify(library.data).includes(shared.data.key));
+  const session = await request(url, '/api/session?book=' + book, { headers });
+  assert.equal(session.status, 200);
+  assert.equal((await request(url, '/book/' + book)).status, 200);
+  assert.equal((await request(url, '/api/stream?book=' + book + '&revision=' + session.data.revision, {
+    headers: { ...headers, Range: 'bytes=0-9' }
+  })).status, 206);
+  const position = { page: 0, segment: 0, time: 3, revision: session.data.revision };
+  assert.equal((await request(url, '/api/progress?book=' + book, { method: 'POST', headers, body: position })).status, 200);
+  await close();
+  url = await start({ libraryPassphrase });
+  assert.equal((await request(url, '/api/session?book=' + book, { headers })).data.start.time, 3);
+  assert.equal((await request(url, manifestPath, { headers })).status, 401);
+  const signedOut = await request(url, '/api/library/logout', {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }
+  });
+  assert.match(signedOut.headers['set-cookie'][0], /Max-Age=0/);
+});
+
+test('增量发布保留历史音频与书签，正在播放的版本依然可读写进度', async t => {
+  const { url } = await fixture(t);
+  await upload(url);
+  const previous = await publish(url);
+  const snapshot = 'b'.repeat(64);
+  const addition = {
+    ...manifest, sourceFingerprint: snapshot,
+    pages: [{ id: 'page-b', chapter: '续章', segments: [{ id: 'segment-c', text: '第三段', ready: false }] }],
+    start: { page: 0, segment: 0, time: 0 }
+  };
+  const updated = await publish(url, addition);
+  assert.equal(updated.status, 200);
+  const head = await request(url, manifestPath, { method: 'HEAD', key: adminKey });
+  assert.equal(head.headers['x-weread-snapshot'], snapshot);
+  const oldRevision = previous.data.revision;
+  const key = previous.data.key;
+  assert.equal((await request(url, '/api/stream?key=' + key + '&revision=' + oldRevision, { headers: { Range: 'bytes=0-9' } })).status, 206);
+  assert.equal((await request(url, '/api/progress', {
+    method: 'POST', key, body: { page: 0, segment: 0, time: 2, revision: oldRevision }
+  })).status, 200);
+  const session = await request(url, '/api/session', { key });
+  assert.deepEqual(session.data.pages.map(page => page.id), ['page-a', 'page-b']);
+  assert.deepEqual(session.data.start, { page: 0, segment: 0, time: 2 });
+});
+
+test('页级缓存更新可查询已完成页数并按整本页序延长同一条流',async t=>{
+ const {url,directory}=await fixture(t);
+ await upload(url);
+ const firstPage={...manifest.pages[0],bookPage:1,segments:[manifest.pages[0].segments[0]]};
+ const first=await publish(url,{...manifest,pages:[firstPage],sourceFingerprint:'a'.repeat(64)});
+ assert.equal(first.status,200);
+ const key=first.data.key;
+ const old=await request(url,'/api/session',{method:'HEAD',key});
+ assert.equal(old.headers['x-weread-cached-pages'],'1');
+ assert.equal(old.headers['x-weread-revision'],first.data.revision);
+ const previous=firstPage.segments.at(-1);
+ const secondPage={id:'finished-page',chapter:'接续章节',bookPage:2,segments:[{...previous,id:'finished-segment'}]};
+ const obsolete=path.join(directory,book,'streams','f'.repeat(64)+'.m4a');
+ await fs.writeFile(obsolete,'废弃编码');
+ const second=await publish(url,{...manifest,pages:[firstPage,secondPage],sourceFingerprint:'b'.repeat(64)});
+ assert.equal(second.status,200);
+ const head=await request(url,'/api/session',{method:'HEAD',key});
+ assert.equal(head.headers['x-weread-cached-pages'],'2');
+ assert.notEqual(head.headers['x-weread-revision'],old.headers['x-weread-revision']);
+ const current=await request(url,'/api/session',{key});
+ assert.ok(current.data.stream.cues.some(cue=>cue.page===1));
+ await assert.rejects(fs.access(obsolete),{code:'ENOENT'});
+ assert.equal((await request(url,'/api/stream?key='+key+'&revision='+first.data.revision,{headers:{Range:'bytes=0-9'}})).status,206);
+});

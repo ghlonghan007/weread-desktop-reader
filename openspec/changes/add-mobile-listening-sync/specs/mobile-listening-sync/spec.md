@@ -16,7 +16,7 @@
 - **THEN** 手机仍可阅读正文，并提示该段没有音频。
 
 ### Requirement: Book-scoped reader access
-服务 MUST 通过独立的上传密钥授权管理操作，并仅向持有该书有效签名链接的读者开放书籍会话、已同步音频和续读位置。
+服务 MUST 通过独立的上传密钥授权管理操作。访问书籍会话、已同步音频和续读位置时，须持有该书有效签名链接或已登录私有历史书架。
 
 #### Scenario: Open a valid book link
 - **WHEN** 手机打开有效的单书续读链接
@@ -47,3 +47,34 @@
 #### Scenario: Desktop handoff supersedes an open session
 - **WHEN** 手机使用旧清单版本保存进度，而桌面已经发起新的交接
 - **THEN** 服务拒绝旧版更新，网页提示重新加载以取得最新版本和位置。
+
+
+### Requirement: Automatic synchronization of book cache
+桌面 SHALL 在用户明确开启并验证服务配置后，按书后台同步已有及新增的持久缓存。
+
+#### Scenario: First upload and incremental updates
+- **WHEN** 用户开启自动同步，或桌面产生新的持久书页和音频
+- **THEN** 桌面复用已上传音频并提交新增内容；暂时失败的书籍会重试。关闭功能后停止后台上传。
+
+#### Scenario: Preserve remote content and listening progress
+- **WHEN** 自动上传的本机缓存只包含服务器已有缓存的一部分，或手机正在播放旧清单
+- **THEN** 服务保留已上传的内容及手机书签，近期播放版本可继续读取音频并按稳定页段标识保存进度。
+
+### Requirement: Private mobile history library
+手机网页 SHALL 提供固定 HTTPS 地址，通过独立书架口令登录并在浏览器会话有效期内保留认证。
+
+#### Scenario: Open a book from history
+- **WHEN** 已登录的用户在固定地址打开历史书架并选择已同步书籍
+- **THEN** 手机直接打开对应书籍，并从服务器保存的进度定位。
+
+#### Scenario: Deny access without a library session
+- **WHEN** 有人无有效书架会话，或只持有单本书的签名链接
+- **THEN** 服务拒绝查询历史书架，也不会授予上传权限。
+
+### Requirement: Whole-book caching and incremental mobile visibility
+桌面 SHALL 提供「整本缓存」。任务从已确认的书首开始，通过官方翻页控件走到已确认的书末。在遇到访问限制或无法确认位置时，保留已完成的书页和断点。
+
+#### Scenario: Sync each completed page
+- **WHEN** 已启用手机自动同步且本页音频全部落盘
+- **THEN** 立即提交该书的新缓存。一次上传尚未完成时，下一次提交包含其间新增的完整书页
+- **AND** 手机显示已同步的缓存页数。暂停的网页可加载新页并保留听读位置，播放中的网页保持当前音频流

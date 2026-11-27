@@ -30,10 +30,27 @@
   const all=sel=>[...doc.querySelectorAll(sel)].filter(visible);
   const blocked=all('div,span,p,h1,h2').some(el=>el.children.length===0&&/^(试读结束|本书为付费会员卡可读|请先登录|登录已失效|安全验证|请完成验证|微信扫码登录)$/.test(el.textContent.trim()));
   const roots=all('.readerChapterContent');
-  const candidates=all('button,a,.readerFooter_button').filter(el=>/^(下一页|下一章)$/.test(el.textContent.trim())&&!el.disabled&&el.getAttribute('aria-disabled')!=='true');
-  // A wrapper and its nested control represent one button, not two choices.
-  const next=candidates.filter(el=>!candidates.some(other=>other!==el&&el.contains(other)));
-  const result={status:'loading',text:'',next:next.length===1?next[0]:null,nextFound:next.length===1,root:null};
+  const labels={next:/^(下一页|下一章)$/u,previous:/^(上一页|上一章)$/u};
+  const identify=(element,direction)=>[element.getAttribute('aria-label'),element.textContent]
+   .some(label=>labels[direction].test(label?.trim()||''));
+  const allControls=[...doc.querySelectorAll('button,a,.readerFooter_button')];
+  function navigation(direction){
+   const candidates=allControls.filter(element=>identify(element,direction));
+   // A wrapper and its nested control represent one choice.
+   const controls=candidates.filter(el=>!candidates.some(other=>other!==el&&el.contains(other)));
+   const disabled=el=>el.disabled||el.hasAttribute('disabled')||el.getAttribute('aria-disabled')==='true'
+    ||/(?:^|[-_])(?:disabled|disable)(?:$|[-_])/iu.test(String(el.className))
+    ||/(?:^|[-_])(?:disabled|disable)(?:$|[-_])/iu.test(String(el.parentElement?.className));
+   const available=controls.filter(el=>visible(el)&&!disabled(el));
+   return {target:available.length===1?available[0]:null,edge:controls.length===1&&disabled(controls[0]),present:controls.length===1};
+  }
+  const next=navigation('next'),previous=navigation('previous');
+  const toc=(!previous.target||!next.target)?catalog(doc):null;
+  const first=toc?.status==='ready'&&toc.chapters[0].selected;
+  const last=toc?.status==='ready'&&toc.chapters.at(-1).selected;
+  const result={status:'loading',text:'',next:next.target,nextFound:Boolean(next.target),previous:previous.target,
+   bookStart:previous.edge||Boolean(first&&!previous.target&&(previous.present||next.target)),
+   bookEnd:next.edge||Boolean(last&&!next.target&&(next.present||previous.target)),root:null};
   if(blocked)return {...result,status:'blocked'};
   if(roots.length>1)return {...result,status:'ambiguous'};
   if(roots.length===1){

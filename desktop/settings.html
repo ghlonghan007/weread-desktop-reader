@@ -190,6 +190,15 @@
    <div class="action-row"><div class="action-copy"><strong>版本</strong><small>微信读书朗读器</small></div><output id="app-version">正在读取…</output></div>
   </div>
   <p id="cache-status-message" role="status" aria-live="polite"></p>
+  <form id="mobile-auto-form" class="agent-card">
+   <h2>手机缓存同步</h2>
+   <label class="agent-toggle"><input id="mobile-auto-enabled" type="checkbox"><span>自动同步已缓存书籍</span></label>
+   <p class="agent-description">保存后会补传已有缓存，每缓存完一页就同步。可用「手机继续读」取得单书地址；已配置私有书架的服务也支持登录选书。</p>
+   <label class="agent-field"><span>同步服务地址</span><input id="mobile-auto-origin" type="url" autocomplete="off" placeholder="https://read.example.com" maxlength="1024"></label>
+   <label class="agent-field"><span>桌面上传密钥</span><input id="mobile-auto-key" type="password" autocomplete="off" maxlength="512"></label>
+   <div class="agent-actions"><button id="mobile-auto-save" type="submit" class="amber-btn">保存同步设置</button></div>
+   <p id="mobile-auto-status" class="agent-description" role="status" aria-live="polite"></p>
+  </form>
  </section>
  </div></div>
 </main>

@@ -12,6 +12,7 @@
 <body>
  <header class="topbar">
   <div class="topbar-inner">
+   <a id="back-library" href="/" hidden>‹ 历史书架</a>
    <strong id="book-title">随身听读</strong>
    <details id="contents" hidden>
     <summary>目录</summary>
@@ -23,6 +24,21 @@
   <h1 id="session-message" role="status">正在读取书籍…</h1>
   <button id="reload-session" type="button" hidden>重新加载</button>
  </main>
+ <main id="library" class="library" hidden>
+  <div class="reading-column">
+   <div class="library-header">
+    <h1>历史书架</h1>
+    <button id="library-logout" type="button" hidden>退出登录</button>
+   </div>
+   <form id="library-login" hidden>
+    <label for="library-passphrase">书架访问口令</label>
+    <input id="library-passphrase" type="password" autocomplete="current-password" maxlength="512" required>
+    <button type="submit">打开书架</button>
+   </form>
+   <p id="library-status" role="status" aria-live="polite"></p>
+   <ul id="library-books"></ul>
+  </div>
+ </main>
  <main id="reader" hidden>
   <article class="reading-column">
    <div class="page-nav">
@@ -30,6 +46,7 @@
     <span id="page-position"></span>
     <button id="next-page" type="button">下一页 ›</button>
    </div>
+   <p id="mobile-cache-state" class="mobile-cache-state" role="status"></p>
    <h1 id="chapter-title" tabindex="-1"></h1>
    <div id="segments"></div>
   </article>

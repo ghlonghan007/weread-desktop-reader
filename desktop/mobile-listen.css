@@ -225,3 +225,50 @@ button:focus-visible, summary:focus-visible, input:focus-visible, #chapter-title
 @media (hover: hover) {
  .segment:hover, .chapter-entry:hover { background: var(--selected); }
 }
+
+.library { flex: 1; overflow: auto; }
+.library-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.library-header h1 { font-size: 1.625rem; margin-block: 1.25rem; }
+.library button, #back-library {
+ min-height: 2.75rem;
+ padding: .625rem .875rem;
+ border: 1px solid var(--line);
+ border-radius: 1.5rem;
+ color: var(--accent);
+ background: var(--surface);
+}
+#back-library { flex: none; font-size: .8125rem; text-decoration: none; }
+#library-login {
+ display: grid;
+ max-width: 26rem;
+ gap: .75rem;
+ margin-block: .75rem 1rem;
+}
+#library-login input {
+ width: 100%;
+ min-height: 2.75rem;
+ padding: .625rem .875rem;
+ border: 1px solid var(--line);
+ border-radius: .625rem;
+ background: var(--surface);
+ color: var(--ink);
+ font: inherit;
+}
+#library-login button { background: var(--accent); color: var(--surface); }
+#library-status { color: var(--muted); line-height: 1.5; }
+#library-books { display: grid; gap: .625rem; padding: 0; list-style: none; }
+#library-books a {
+ display: grid;
+ gap: .35rem;
+ padding: 1rem;
+ border: 1px solid var(--line);
+ border-radius: .875rem;
+ color: var(--ink);
+ background: var(--surface);
+ text-decoration: none;
+ overflow-wrap: anywhere;
+}
+#library-books small { color: var(--muted); }
+
+.mobile-cache-state{margin:12px 0 0;color:#456c59;font-size:.82rem;line-height:1.5}
+.mobile-cache-state:empty{display:none}

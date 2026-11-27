@@ -118,3 +118,16 @@ test('章节识别优先使用目录层级的第几章第几节，不把作者�
  const topBarOnly=parseHTML('<html><head><title>长安的荔枝 - 马伯庸 - 微信读书</title></head><body><span class="readerTopBar_title_chapter">第三章 驿站</span></body></html>').document;
  assert.equal(currentChapter(topBarOnly),'第三章 驿站');
 });
+
+test('整本缓存只把可确认的阅读器页边界作为书首或书末',()=>{
+ const head=read('<main class="readerChapterContent"><p>示意正文。</p></main><button class="renderTarget_pager_button renderTarget_pager_button_disabled">上一页</button><button>下一页</button>');
+ assert.equal(head.bookStart,true);
+ assert.equal(head.previous,null);
+ assert.equal(head.bookEnd,false);
+ const middle=read('<main class="readerChapterContent"><p>示意正文。</p></main><button aria-label="向左">上一页</button><button>下一页</button>');
+ assert.equal(middle.previous.textContent,'上一页');
+ assert.equal(middle.bookStart,false);
+ const end=read('<main class="readerChapterContent"><p>示意正文。</p></main><button>上一章</button><button aria-disabled="true">下一页</button>');
+ assert.equal(end.bookStart,false);
+ assert.equal(end.bookEnd,true);
+});

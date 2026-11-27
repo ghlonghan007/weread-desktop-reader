@@ -10,7 +10,8 @@ const {MeooSettings,synthesizeMeoo,checkMeoo,validateMeooConfig}=require('./meoo
 const {BookCacheManager,PersistentAudioStore,SynthesisScheduler,createBookCrawler}=require('./book-cache.cjs');
 const {bookMetadata}=require('./ui-state.cjs');
 const {buildMobileListenSource}=require('./mobile-listen-source.cjs');
-const {MobileSyncSettings,mobileBookID,publishMobileBook}=require('./mobile-sync-client.cjs');
+const {MobileSyncSettings,mobileBookID,publishMobileBook,verifyMobileAutoSync,syncedMobileBookLink}=require('./mobile-sync-client.cjs');
+const {MobileAutoSync}=require('./mobile-auto-sync.cjs');
 const makeQRCode=require('qrcode-generator');
 const SAMPLE='你好，这是微信读书朗读器的语音测试。后续页面会提前准备，音频在本机按段播放。';
 function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{},getPanel=()=>null,getPlaybackOptions=()=>({auto:true,prebuffer:true}),getReaderViewport=null,onOpenCachedBook=async()=>{}}){
@@ -25,8 +26,8 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const mobileSettings=new MobileSyncSettings({file:path.join(app.getPath('userData'),'mobile-sync.json'),secure:safeStorage});
  let mobileUpload=null,mobileAddress='';
  const precacheDir=path.join(app.getPath('userData'),'book-precache');
- let bookCache=null;
- const persistentStore=new PersistentAudioStore({dir:precacheDir,getCapBytes:()=>bookCache?bookCache.settings.capBytes:5*1024*1024*1024});
+ let bookCache=null,automaticSync=null;
+ const persistentStore=new PersistentAudioStore({dir:precacheDir,getCapBytes:()=>bookCache?bookCache.settings.capBytes:5*1024*1024*1024,onChange:()=>automaticSync?.schedule()});
  const cacheDir=path.join(app.getPath('temp'),'WereadReaderPreview-audio-'+randomUUID()),cache=new AudioCache({dir:cacheDir,persistentStore});
  const layoutSettings=new AgentSettings({file:path.join(app.getPath('userData'),'text-agent-settings.json'),secure:safeStorage}),formatter=new LayoutAgent({settings:layoutSettings,fetchImpl:(...args)=>net.fetch(...args)});
  let frontLayout=null;function cancelLayout(){frontLayout?.abort();frontLayout=null;}
@@ -56,11 +57,11 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   const nonce=randomUUID();return new Promise((resolve,reject)=>{
    let done=false;const timer=setTimeout(()=>finish(new Error('后台页面未就绪。')),6000);
    function finish(error,result){if(done)return;done=true;clearTimeout(timer);worker.webContents.removeListener('did-start-navigation',navigated);ipcMain.removeListener('reader:prefetch-response',reply);signal?.removeEventListener('abort',cancel);worker.removeListener('closed',closed);error?reject(error):resolve(result);}
-   function navigated(_event,next,isInPlace,isMainFrame){if(action==='next'&&isMainFrame&&!isInPlace&&isBookURL(next)&&isBookURL(worker.webContents.getURL())&&bookIdentity(next)===bookIdentity(worker.webContents.getURL()))finish(null,{status:'loading',url:next,text:'',advanced:true});}
+   function navigated(_event,next,isInPlace,isMainFrame){if(['next','previous'].includes(action)&&isMainFrame&&!isInPlace&&isBookURL(next)&&isBookURL(worker.webContents.getURL())&&bookIdentity(next)===bookIdentity(worker.webContents.getURL()))finish(null,{status:'loading',url:next,text:'',advanced:true});}
    function cancel(){finish(new DOMException('已取消','AbortError'));}
    function closed(){finish(new Error('后台阅读视图已关闭。'));}
    function reply(event,payload){if(event.sender!==worker.webContents||event.senderFrame!==worker.webContents.mainFrame||payload?.nonce!==nonce)return;const result=payload.response;
-    if(!result||typeof result.url!=='string'||(action!=='next'&&result.url!==worker.webContents.getURL())||!isBookURL(result.url)||typeof result.text!=='string'||result.text.length>50000){finish(new Error('后台页面响应无效。'));return;}finish(null,result);
+    if(!result||typeof result.url!=='string'||(action==='inspect'&&result.url!==worker.webContents.getURL())||!isBookURL(result.url)||typeof result.text!=='string'||result.text.length>50000){finish(new Error('后台页面响应无效。'));return;}finish(null,result);
    }
    ipcMain.on('reader:prefetch-response',reply);worker.webContents.on('did-start-navigation',navigated);signal?.addEventListener('abort',cancel,{once:true});worker.once('closed',closed);worker.webContents.send('reader:prefetch-request',{nonce,action});
   });
@@ -108,6 +109,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   open:(url,signal,ownerSignal)=>openWorker(precachePool,url,signal,ownerSignal),
   inspect:inspectWorker,
   advance:(worker,signal)=>ask(worker,'next',signal),
+  retreat:(worker,signal)=>ask(worker,'previous',signal),
   close:worker=>precachePool.release(worker)
  });
  // Chromium follows the user's system proxy/PAC settings; Node fetch does not.
@@ -154,8 +156,31 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   crawlPages,
   isOnline:()=>typeof net.isOnline==='function'?net.isOnline():true,
   isWifi:()=>typeof net.isOnline==='function'?net.isOnline():true,
-  onChange:broadcastPrecache
+  onChange:broadcastPrecache,
+  onPageCached:()=>automaticSync?.pageCached()
  });
+ automaticSync=new MobileAutoSync({
+  store:persistentStore,
+  canRun:()=>!disposed&&!scopeClearing&&!mobileUpload,
+  getVoices:book=>{
+   const current=bookCache.currentVoiceConfig();
+   const voices=new Map();
+   const add=voice=>{
+    if(voice?.model&&voice.voice){
+     const identity={engine:voice.engine,model:voice.model,voice:voice.voice};
+     voices.set(JSON.stringify(identity),identity);
+    }
+   };
+   add(current);
+   for(const task of bookCache.tasks||[])if(task.book===book)add(task);
+   return [...voices.values()];
+  },
+  onStatus:value=>{
+   if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.webContents.send('reader:mobile-auto-status',value);
+  }
+ });
+ automaticSync.configure(mobileSettings.autoConnection());
+ const autoSyncSettings=()=>({ok:true,...mobileSettings.public(),library:mobileSettings.library,status:automaticSync.status()});
  const summary=()=>{const storeStats=persistentStore.stats(),version=typeof app.getVersion==='function'?app.getVersion():'';return {version:typeof version==='string'?version.slice(0,100):'',rate:getRate(),breeze:breeze.info(),breezeAPI:breezeAPI.public(),meoo:meoo.public(),cacheBytes:[...cache.entries.values()].filter(i=>!i.persisted).reduce((sum,item)=>sum+item.bytes,0)+storeStats.usedBytes};};
  async function sample(){
   if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel();const config=service.config(),identity={book:'sample',text:SAMPLE,engine:config.engine,model:config.model,voice:config.voice};
@@ -212,13 +237,25 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  });
  ipcMain.handle('reader:mobile-listen',async(event,request)=>{
   if(!trustedShell(event)||disposed)return {ok:false,error:'手机同步请求无效。'};
-  if(request?.action==='get')return {ok:true,...mobileSettings.public()};
+  if(request?.action==='get')return {...autoSyncSettings(),auto:automaticSync.status().enabled};
   if(request?.action==='copy'){
    if(!mobileAddress)return {ok:false,error:'请先同步书籍。'};
    clipboard.writeText(mobileAddress);return {ok:true};
   }
   if(request?.action!=='sync'||!['current','book'].includes(request.source)||!isBookURL(request.url)
    ||typeof request.title!=='string'||request.title.length>200)return {ok:false,error:'手机同步请求无效。'};
+  if(automaticSync.status().enabled){
+   automaticSync.schedule(0);
+   if(mobileSettings.library){
+    mobileAddress=mobileSettings.origin;
+    return {ok:true,url:mobileAddress,library:true};
+   }
+   try{
+    mobileAddress=await syncedMobileBookLink({...mobileSettings.autoConnection(),book:mobileBookID(bookIdentity(request.url))});
+    const qr=makeQRCode(0,'M');qr.addData(mobileAddress);qr.make();
+    return {ok:true,url:mobileAddress,qr:qr.createDataURL(6,24)};
+   }catch(error){return {ok:false,error:error.message||'暂时无法获取手机续读地址。'};}
+  }
   if(mobileUpload)return {ok:false,error:'另一项手机同步仍在进行。'};
   if(scopeClearing)return {ok:false,error:'正在清理缓存，请稍后重试。'};
   let position=null,config=bookCache.currentVoiceConfig();
@@ -343,8 +380,23 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  });
  ipcMain.handle('reader:speech-settings',async(event,request)=>{
   if(!trustedSettings(event)||!request||typeof request.action!=='string')return {ok:false,error:'语音设置请求无效。'};
-  const mutating=!['get','get-layout'].includes(request.action);if(scopeClearing&&mutating)return {ok:false,error:'正在清理缓存，请稍候。'};if(quickVoiceBusy&&mutating)return {ok:false,error:'声音正在更新，请稍候。'};if(mutating)settingsMutations++;
+  const mutating=!['get','get-layout','get-mobile-auto'].includes(request.action);if(scopeClearing&&mutating)return {ok:false,error:'正在清理缓存，请稍候。'};if(quickVoiceBusy&&mutating)return {ok:false,error:'声音正在更新，请稍候。'};if(mutating)settingsMutations++;
   try{
+   if(request.action==='get-mobile-auto')return autoSyncSettings();
+   if(request.action==='save-mobile-auto'){
+    if(typeof request.enabled!=='boolean')throw new Error('自动同步设置无效。');
+    if(settingsMutations>1||mobileUpload)throw new Error('设置正在更新，请稍候。');
+    if(request.enabled){
+     const connection=mobileSettings.resolve(request.origin,request.key);
+     const {library}=await verifyMobileAutoSync(connection);
+     await mobileSettings.save(connection.origin,connection.key,{auto:true,library});
+     automaticSync.configure(mobileSettings.autoConnection());
+    }else{
+     await mobileSettings.disableAuto();
+     automaticSync.configure(null);
+    }
+    return autoSyncSettings();
+   }
    if(request.action==='get-layout')return {ok:true,...layoutSettings.public(),readingFallback:readingLayoutFallback};
    if(request.action==='save-layout'){await layoutSettings.save(request);cancelLayout();formatter.reset();service.cancel({forget:true});notify();if(!layoutSettings.public().enabled)setReadingLayoutFallback(false);return {ok:true,...layoutSettings.public(),readingFallback:readingLayoutFallback};}
    if(request.action==='clear-layout-key'){await layoutSettings.clearKey();cancelLayout();formatter.reset();service.cancel({forget:true});notify();return {ok:true,...layoutSettings.public()};}
@@ -411,7 +463,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const audioComplete=(event,result)=>{if(trustedShell(event))player.complete(result);};ipcMain.on('reader:audio-complete',audioComplete);
  const audioProgress=(event,result)=>{if(trustedShell(event))player.report(result);};ipcMain.on('reader:audio-progress',audioProgress);
  const stopOnNavigation=(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace){cancelLayout();if(!service.continuationFor(_url))service.cancel();}};view.webContents.on('did-start-navigation',stopOnNavigation);
- function clean(){mobileUpload?.abort();mobileAddress='';if(notifyShelfTimer){clearTimeout(notifyShelfTimer);notifyShelfTimer=null;}readerPool.dispose();precachePool.dispose();bookCache.dispose();synthScheduler.cancelAll();breeze.dispose();cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
+ function clean(){automaticSync.dispose();mobileUpload?.abort();mobileAddress='';if(notifyShelfTimer){clearTimeout(notifyShelfTimer);notifyShelfTimer=null;}readerPool.dispose();precachePool.dispose();bookCache.dispose();synthScheduler.cancelAll();breeze.dispose();cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();if(precacheWindow&&!precacheWindow.isDestroyed())precacheWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);ipcMain.removeListener('reader:audio-progress',audioProgress);for(const channel of ['reader:open-speech-settings','reader:open-precache','reader:mobile-listen','reader:precache','reader:catalog','reader:chapter-check','reader:chapter-jump','reader:speech-settings','reader:speech','reader:layout','reader:seek-audio','reader:retry-ahead','reader:quick-breeze-voice'])ipcMain.removeHandler(channel);}
  return {openSettings,openPrecache,getPrecache:()=>bookCache.public(),dispose,stop(){cancelLayout();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel({forget:true});}};

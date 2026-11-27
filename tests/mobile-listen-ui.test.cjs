@@ -17,9 +17,9 @@ const manifest={
  start:{page:0,segment:1,time:5}
 };
 
-async function mobilePage({session=manifest,status=200,storage=new Map(),hash='#key='+key,progressStatuses=[]}={}){
+async function mobilePage({session=manifest,status=200,storage=new Map(),hash='#key='+key,pathname='/',libraryBooks=[],librarySignedIn=false,progressStatuses=[]}={}){
  const {document,Event}=parseHTML(fs.readFileSync('desktop/mobile-listen.html','utf8'));
- const requests=[];
+ const requests=[],polls=[];
  const audio=document.getElementById('audio');
  let playCount=0,loadCount=0;
  Object.assign(audio,{
@@ -33,19 +33,25 @@ async function mobilePage({session=manifest,status=200,storage=new Map(),hash='#
   setItem:(name,value)=>storage.set(name,value)
  };
  vm.runInNewContext(fs.readFileSync('desktop/mobile-listen.js','utf8'),{
-  document,location:{hash},URLSearchParams,
-  window:{localStorage,addEventListener(){}},
+  document,location:{hash,pathname},URLSearchParams,
+  window:{localStorage,addEventListener(){},setInterval(fn){polls.push(fn);}},
   fetch:async(url,options)=>{
    requests.push({url,options});
-   if(url==='/api/progress'){
+   if(url==='/api/library')return {ok:librarySignedIn,status:librarySignedIn?200:401,json:async()=>({books:libraryBooks})};
+   if(url==='/api/library/login'){
+    librarySignedIn=true;
+    return {ok:true,status:200};
+   }
+   if(url.startsWith('/api/progress')){
     const status=progressStatuses.shift()??200;
     return {ok:status===200,status,json:async()=>({progress:{...JSON.parse(options.body),updatedAt:200}})};
    }
-   return {ok:status===200,status,json:async()=>session};
+   const value=typeof session==='function'?session():session;
+   return {ok:status===200,status,headers:{get:name=>({'x-weread-revision':value.revision,'x-weread-cached-pages':String(value.pages.filter(page=>page.segments.every(item=>item.ready)).length)})[name]},json:async()=>value};
   }
  });
  await new Promise(resolve=>setImmediate(resolve));
- return {document,audio,requests,storage,Event,plays:()=>playCount,loads:()=>loadCount};
+ return {document,audio,requests,storage,Event,polls,plays:()=>playCount,loads:()=>loadCount};
 }
 
 test('手机从桌面位置打开一个音频流，连续跨页播放并在未缓存段落停下',async()=>{
@@ -112,7 +118,7 @@ test('手机听读位置只在对应分享会话恢复，失效链接不显示�
  assert.equal(expired.document.getElementById('reader').hidden,true);
  assert.equal(expired.audio.hasAttribute('src'),false);
  assert.match(expired.document.getElementById('session-message').textContent,/已结束|失效/);
- const missing=await mobilePage({hash:''});
+ const missing=await mobilePage({hash:'#key=invalid'});
  assert.equal(missing.requests.length,0);
  assert.match(missing.document.getElementById('session-message').textContent,/桌面端/);
 });
@@ -176,4 +182,48 @@ test('没有连续流的旧版缓存仍可读，并提示重新同步音频', as
  assert.equal(audio.hasAttribute('src'),false);
  assert.match(document.getElementById('playback-status').textContent,/重新同步/);
  assert.equal(requests.length,1);
+});
+
+test('手机首页按口令解锁历史，选择书名后通过会话加载断点',async()=>{
+ const book={id:'book-123',title:'<我的书>',chapter:'第三章',listeningAt:100};
+ const home=await mobilePage({hash:'',libraryBooks:[book]});
+ assert.equal(home.requests[0].url,'/api/library');
+ const field=home.document.getElementById('library-passphrase');
+ field.value='fixture-password';
+ await home.document.getElementById('library-login').onsubmit({preventDefault(){}});
+ assert.equal(field.value,'');
+ const link=home.document.querySelector('#library-books a');
+ assert.equal(link.getAttribute('href'),'/book/book-123');
+ assert.match(link.textContent,/<我的书>/);
+ const reader=await mobilePage({hash:'',pathname:link.getAttribute('href'),session:{...manifest,sync:true,revision:'edition',progress:{page:0,segment:1,time:4}}});
+ assert.equal(reader.requests[0].url,'/api/session?book=book-123');
+ assert.equal(reader.requests[0].options.credentials,'same-origin');
+ assert.equal(reader.requests[0].options.headers.Authorization,undefined);
+ reader.audio.dispatchEvent(new reader.Event('loadedmetadata'));
+ assert.equal(reader.audio.currentTime,12);
+ assert.equal(reader.audio.getAttribute('src'),'/api/stream?book=book-123&revision=edition');
+});
+
+test('手机显示已缓存并自动接收新完成的书页，播放时保持旧流',async()=>{
+ const page=structuredClone(manifest.pages[0]);
+ page.id='p0';
+ page.segments.forEach((item,i)=>{item.id='s'+i;});
+ const next={id:'p1',chapter:'续章',segments:[{id:'s0',text:'新完成的一页',ready:true}]};
+ let session={...manifest,pages:[page],stream:{duration:18,cues:manifest.stream.cues.slice(0,2)},revision:'older'};
+ const h=await mobilePage({session:()=>session});
+ const {document:d,audio,Event,polls}=h;
+ const wait=()=>new Promise(resolve=>setImmediate(resolve));
+ audio.dispatchEvent(new Event('loadedmetadata'));
+ assert.match(d.getElementById('mobile-cache-state').textContent,/本页已缓存/);
+ audio.paused=false;
+ const src=audio.getAttribute('src');
+ session={...session,pages:[page,next],stream:manifest.stream,revision:'newer'};
+ await polls[0]();
+ assert.equal(audio.getAttribute('src'),src);
+ assert.match(d.getElementById('mobile-cache-state').textContent,/已缓存 2 页/);
+ audio.paused=true;
+ audio.dispatchEvent(new Event('pause'));
+ await wait();
+ assert.notEqual(audio.getAttribute('src'),src);
+ assert.match(d.getElementById('page-position').textContent,/\/ 2 页/);
 });

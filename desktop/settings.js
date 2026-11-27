@@ -184,11 +184,44 @@ $('clear-cache').onclick=()=>{if(!window.confirm('清空所有本地音频和正
 $('clear-key').onclick=()=>{const target=$('clear-key-target').value,labels={'302':'302 API Key','breeze-api':'Breeze 云端 API Key',meoo:'Meoo Cookie',layout:'正文 Agent API Key'};if(!Object.hasOwn(labels,target)||!window.confirm(`从本机删除${labels[target]}？`))return;return run($('clear-key'),async()=>{const result=await request(target==='layout'?{action:'clear-layout-key'}:{action:'clear-key',engine:target});if(target==='layout')showAgent(result);else show(result);message(`已移除本机保存的${labels[target]}；环境变量中的凭据不会被删除。`);});};
 void request({action:'get'}).then(show).catch(error=>message(error.message));
 
+function showMobileAutoStatus(value){
+ if(!$('mobile-auto-status')||!value)return;
+ const {enabled,running,uploaded,failed,error}=value;
+ $('mobile-auto-status').textContent=!enabled?'自动同步已关闭。'
+  :failed?`已检查 ${uploaded} 本 · ${failed} 本待重试 · ${error}`
+  :running?`正在同步 · 已检查 ${uploaded} 本`
+  :`已开启 · 本次已检查 ${uploaded} 本`;
+}
+function showMobileAuto(value){
+ $('mobile-auto-origin').value=value.origin||'';
+ $('mobile-auto-enabled').checked=value.status?.enabled===true;
+ $('mobile-auto-key').value='';
+ $('mobile-auto-key').placeholder=value.hasKey?'已有密钥，留空保留':'输入服务端上传密钥';
+ showMobileAutoStatus(value.status);
+}
+if($('mobile-auto-form'))$('mobile-auto-form').onsubmit=async event=>{
+ event.preventDefault();
+ const button=$('mobile-auto-save');
+ if(button.disabled)return;
+ button.disabled=true;
+ try{
+  const result=await request({
+   action:'save-mobile-auto',enabled:$('mobile-auto-enabled').checked,
+   origin:$('mobile-auto-origin').value,key:$('mobile-auto-key').value
+  });
+  showMobileAuto(result);
+ }catch(error){$('mobile-auto-status').textContent=error.message;}
+ finally{$('mobile-auto-key').value='';button.disabled=false;}
+};
+window.speechSettings.onMobileAutoStatus?.(showMobileAutoStatus);
+
 function pane(name){
  const agent=name==='layout',cache=name==='cache';
  $('speech-pane').hidden=agent||cache;
  $('agent-pane').hidden=!agent;
  $('cache-pane').hidden=!cache;
+ if(cache&&$('mobile-auto-form'))void request({action:'get-mobile-auto'}).then(showMobileAuto)
+  .catch(error=>{$('mobile-auto-status').textContent=error.message;});
  for(const [id,selected] of [['tab-speech',!agent&&!cache],['tab-agent',agent],['tab-cache',cache]]){
   $(id).classList.toggle('selected',selected);
   $(id).setAttribute('aria-pressed',String(selected));

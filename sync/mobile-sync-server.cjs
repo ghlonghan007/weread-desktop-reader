@@ -11,6 +11,7 @@ const { pipeline } = require('node:stream/promises');
 const BOOK_PATTERN = '[A-Za-z0-9_-]{1,128}';
 const ID = new RegExp('^' + BOOK_PATTERN + '$');
 const HASH = /^[0-9a-f]{64}$/;
+const BOOK_PAGE = new RegExp('^/book/(' + BOOK_PATTERN + ')$');
 const BOOK_ROUTE = new RegExp('^/api/sync/books/(' + BOOK_PATTERN + ')(?:/(manifest)|/audio/([0-9a-f]{64}))?$');
 const AUDIO_ROUTE = /^\/api\/audio\/(0|[1-9][0-9]{0,5})\/(0|[1-9][0-9]{0,5})(?:\?([^#]*))?$/;
 const STREAM_ROUTE = /^\/api\/stream(?:\?([^#]*))?$/;
@@ -23,11 +24,15 @@ const STATIC = new Map([
   ['/mobile-listen.css', ['mobile-listen.css', 'text/css; charset=utf-8']]
 ]);
 const MAX_AUDIO = 32 * 1024 * 1024;
-const MAX_MANIFEST = 8 * 1024 * 1024;
+const MAX_MANIFEST = 32 * 1024 * 1024;
 const STREAM_RATE = 24000;
-const STREAM_PCM_LIMIT = 1024 * 1024 * 1024;
+const STREAM_PCM_LIMIT = 2 * 1024 * 1024 * 1024;
 const SEGMENT_SECONDS_LIMIT = 600;
 const MEDIA_TIMEOUT = 8 * 60 * 1000;
+const LIBRARY_COOKIE = '__Host-weread-library';
+const SESSION_SECONDS = 30 * 24 * 60 * 60;
+const RECENT_REVISION_LIMIT = 24;
+const RECENT_REVISION_MS = 2 * 60 * 60 * 1000;
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -102,7 +107,7 @@ function position(value, pages) {
 
 function normalizeManifest(value) {
   requireValid(typeof value?.title === 'string' && value.title.trim() && value.title.length <= 200, '书名无效。');
-  requireValid(Array.isArray(value.pages) && value.pages.length > 0 && value.pages.length <= 1500, '章节清单无效。');
+  requireValid(Array.isArray(value.pages) && value.pages.length > 0 && value.pages.length <= 20000, '章节清单无效。');
   const pageIds = new Set();
   let segmentCount = 0;
   const pages = value.pages.map(page => {
@@ -110,7 +115,7 @@ function normalizeManifest(value) {
     pageIds.add(page.id);
     requireValid(typeof page.chapter === 'string' && page.chapter.length <= 200 && Array.isArray(page.segments) && page.segments.length > 0 && page.segments.length <= 600, '书页内容无效。');
     segmentCount += page.segments.length;
-    requireValid(segmentCount <= 24000, '书页段落数量超过上限。');
+    requireValid(segmentCount <= 100000, '书页段落数量超过上限。');
     const segmentIds = new Set();
     const segments = page.segments.map(segment => {
       requireValid(typeof segment?.id === 'string' && ID.test(segment.id) && !segmentIds.has(segment.id), '存在无效或重复的段落标识。');
@@ -126,7 +131,8 @@ function normalizeManifest(value) {
       }
       return clean;
     });
-    return { id: page.id, chapter: page.chapter, segments };
+    const bookPage = Number.isSafeInteger(page.bookPage) && page.bookPage > 0 ? page.bookPage : null;
+    return { id: page.id, chapter: page.chapter, ...(bookPage ? { bookPage } : {}), segments };
   });
   return { title: value.title.trim(), pages, start: position(value.start, pages) };
 }
@@ -198,6 +204,51 @@ function progressIn(manifest, cursor) {
   return { page, segment, time: Math.min(cursor.time, duration ?? cursor.time), updatedAt: cursor.updatedAt };
 }
 
+function mergeManifest(previous, incoming) {
+  if (!previous) return incoming;
+  const oldPages = new Map(previous.pages.map(page => [page.id, page]));
+  const additions = new Map();
+  let pending = [];
+  for (const page of incoming.pages) {
+    const old = oldPages.get(page.id);
+    if (!old) {
+      pending.push(page);
+      continue;
+    }
+
+    additions.set(page.id, pending);
+    pending = [];
+    const oldSegments = new Map(old.segments.map(segment => [segment.id, segment]));
+    const changedVoice = old.segments.some(segment => segment.ready && !page.segments.some(next => next.id === segment.id));
+    if (changedVoice) {
+      if (page.bookPage) oldPages.set(page.id, { ...old, bookPage: page.bookPage });
+      continue;
+    }
+    oldPages.set(page.id, {
+      ...page,
+      ...(old.bookPage && !page.bookPage ? { bookPage: old.bookPage } : {}),
+      segments: page.segments.map(segment => {
+        const saved = oldSegments.get(segment.id);
+        return !segment.ready && saved?.ready ? saved : segment;
+      })
+    });
+  }
+  const pages = [...oldPages.values()].flatMap(page => [...(additions.get(page.id) || []), page]).concat(pending);
+  const incomingOrder = new Map(incoming.pages.filter(page => page.bookPage).map(page => [page.bookPage,page.id]));
+  for (const page of pages) {
+    if (incomingOrder.has(page.bookPage) && incomingOrder.get(page.bookPage) !== page.id) {
+      const index = pages.indexOf(page);
+      const { bookPage, ...unordered } = page;
+      pages[index] = unordered;
+    }
+  }
+  pages.sort((a,b) => a.bookPage||b.bookPage ? (a.bookPage??Infinity)-(b.bookPage??Infinity) : 0);
+  const incomingStart = cursorFor(incoming, incoming.start);
+  const oldStart = cursorFor(previous, previous.start);
+  const start = progressIn({ pages }, incomingStart) || progressIn({ pages }, oldStart);
+  return normalizeManifest({ title: incoming.title, pages, start });
+}
+
 function cursorFor(manifest, at) {
   const page = manifest.pages[at.page];
   return { pageId: page.id, segmentId: page.segments[at.segment].id, time: at.time, updatedAt: Date.now() };
@@ -205,12 +256,18 @@ function cursorFor(manifest, at) {
 
 function audioRun(manifest, initial) {
   const tracks = manifest.pages.flatMap((page, pageIndex) => page.segments.map((audio, segment) => ({ page: pageIndex, segment, audio })));
-  const current = tracks.findIndex(track => track.page === initial.page && track.segment === initial.segment);
+  let current = tracks.findIndex(track => track.page === initial.page && track.segment === initial.segment);
+  if (!tracks[current]?.audio.ready && manifest.pages.some(page=>page.bookPage)) current = tracks.findIndex(track => track.audio.ready);
   if (!tracks[current]?.audio.ready) return [];
+  const consecutive = (left,right) => {
+    if (left.page === right.page) return true;
+    const previous = manifest.pages[left.page].bookPage, next = manifest.pages[right.page].bookPage;
+    return previous || next ? Boolean(previous && next === previous + 1) : true;
+  };
   let first = current;
   let end = current + 1;
-  while (tracks[first - 1]?.audio.ready) first--;
-  while (tracks[end]?.audio.ready) end++;
+  while (tracks[first - 1]?.audio.ready && consecutive(tracks[first - 1],tracks[first])) first--;
+  while (tracks[end]?.audio.ready && consecutive(tracks[end - 1],tracks[end])) end++;
   return tracks.slice(first, end);
 }
 
@@ -369,19 +426,140 @@ async function serveAudio(request, response, file, type) {
   }
 }
 
-function createMobileSyncServer({ directory, adminKey, ffmpeg = process.env.WEREAD_SYNC_FFMPEG || 'ffmpeg', ffprobe = process.env.WEREAD_SYNC_FFPROBE || 'ffprobe' } = {}) {
+function createMobileSyncServer({ directory, adminKey, libraryPassphrase = '', ffmpeg = process.env.WEREAD_SYNC_FFMPEG || 'ffmpeg', ffprobe = process.env.WEREAD_SYNC_FFPROBE || 'ffprobe' } = {}) {
   if (typeof directory !== 'string' || !directory.trim()) throw new Error('请设置同步数据目录。');
   if (typeof adminKey !== 'string' || !/^[\x21-\x7e]{24,512}$/.test(adminKey)) throw new Error('请配置至少 24 位且不含空白的同步管理密钥。');
   const root = path.resolve(directory);
   const mutations = new Map();
+  const publicationChanges = new Map();
   const capability = book => book + '.' + createHmac('sha256', adminKey).update('weread-mobile-reader:' + book).digest('base64url');
 
-  function mutate(book, operation) {
-    const pending = (mutations.get(book) || Promise.resolve()).then(operation);
+  if (libraryPassphrase && (typeof libraryPassphrase !== 'string' || libraryPassphrase.length < 12
+    || libraryPassphrase.length > 512 || libraryPassphrase === adminKey)) {
+    throw new Error('书架访问口令应独立设置，长度为 12 至 512 位。');
+  }
+
+  const libraryDigest = createHash('sha256').update(libraryPassphrase).digest('hex');
+  const signLibrarySession = session => createHmac('sha256', adminKey)
+    .update('weread-library-v1:' + libraryDigest + ':' + session).digest('base64url');
+  const recent = new Map();
+  const loginFailures = new Map();
+
+  function libraryCookie(value, maxAge) {
+    return LIBRARY_COOKIE + '=' + value + '; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=' + maxAge;
+  }
+
+  function requireLibrary(request) {
+    if (!libraryPassphrase) throw new HttpError(503, '服务器尚未开启私有书架。');
+    const value = request.headers.cookie?.split(';').map(part => part.trim())
+      .find(part => part.startsWith(LIBRARY_COOKIE + '='))?.slice(LIBRARY_COOKIE.length + 1);
+    const match = /^([0-9]{10}\.[a-f0-9-]{36})\.([A-Za-z0-9_-]{43})$/.exec(value || '');
+    if (!match || Number(match[1].split('.')[0]) <= Math.floor(Date.now() / 1000)
+      || !safeEqual(match[2], signLibrarySession(match[1]))) throw new HttpError(401, '请先登录私有书架。');
+  }
+
+  async function handleLibrary(request, response) {
+    if (!libraryPassphrase) throw new HttpError(503, '服务器尚未开启私有书架。');
+    if (request.url === '/api/library') {
+      allow(request, response, 'GET');
+      requireLibrary(request);
+      let entries;
+      try { entries = await fs.readdir(root, { withFileTypes: true }); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; entries = []; }
+      const books = [];
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !ID.test(entry.name)) continue;
+        const state = await readState(root, entry.name);
+        if (!state) continue;
+        const progress = progressIn(state.manifest, state.cursor);
+        books.push({
+          id: entry.name, title: state.manifest.title,
+          chapter: state.manifest.pages[(progress || state.manifest.start).page].chapter,
+          cachedPages: state.manifest.pages.filter(page => page.segments.every(segment => segment.ready)).length,
+          listeningAt: progress?.updatedAt || null, updatedAt: state.updatedAt || 0
+        });
+      }
+      books.sort((a, b) => (b.listeningAt || b.updatedAt) - (a.listeningAt || a.updatedAt) || a.title.localeCompare(b.title));
+      return reply(response, 200, { books });
+    }
+    allow(request, response, 'POST');
+    if (request.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, '请在书架页面操作。');
+    if (request.url === '/api/library/logout') {
+      response.setHeader('Set-Cookie', libraryCookie('', 0));
+      return reply(response, 200, { ok: true });
+    }
+    if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) throw new HttpError(415, '请使用书架登录表单。');
+    // The local reverse proxy groups attempts under its own socket address.
+    const input = await readJSON(request, response, 4096);
+    const client = request.socket.remoteAddress || '';
+    const now = Date.now();
+    for (const [address, value] of loginFailures) if (value.until <= now) loginFailures.delete(address);
+    const attempts = loginFailures.get(client) || { count: 0, until: now + 60000 };
+    if (attempts.count >= 10 || (!loginFailures.has(client) && loginFailures.size >= 1024)) {
+      response.setHeader('Retry-After', String(Math.ceil((attempts.until - now) / 1000)));
+      throw new HttpError(429, '尝试次数过多，请稍后再试。');
+    }
+    const supplied = typeof input?.passphrase === 'string' ? input.passphrase : '';
+    if (!safeEqual(createHash('sha256').update(supplied).digest('hex'), libraryDigest)) {
+      attempts.count++;
+      loginFailures.set(client, attempts);
+      throw new HttpError(401, '书架访问口令不正确。');
+    }
+    loginFailures.delete(client);
+    const session = (Math.floor(Date.now() / 1000) + SESSION_SECONDS) + '.' + randomUUID();
+    response.setHeader('Set-Cookie', libraryCookie(session + '.' + signLibrarySession(session), SESSION_SECONDS));
+    return reply(response, 200, { ok: true });
+  }
+
+  function retainRevision(book, state) {
+    const now = Date.now();
+    for (const [revision, old] of recent) if (old.until <= now) recent.delete(revision);
+    if (recent.size >= RECENT_REVISION_LIMIT) recent.delete(recent.keys().next().value);
+    recent.set(state.revision, { book, state, until: now + RECENT_REVISION_MS });
+  }
+
+  async function pruneBookStreams(book, current) {
+    const now = Date.now();
+    const retained = new Set([current?.key]);
+    for (const revision of recent.values()) {
+      if (revision.book === book && revision.until > now) retained.add(revision.state.stream?.key);
+    }
+    const directory = path.join(root, book, 'streams');
+    try {
+      const files = await fs.readdir(directory);
+      for (const file of files) {
+        const match = /^([a-f0-9]{64})\.(?:m4a|json)$/.exec(file);
+        if (match && !retained.has(match[1])) await fs.rm(path.join(directory, file), { force: true });
+      }
+    } catch {
+      // Cleanup of generated audio must not invalidate a successful publication.
+    }
+  }
+
+  function forgetRevisions(book) {
+    for (const [revision, old] of recent) if (old.book === book) recent.delete(revision);
+  }
+
+  function readRevision(book, state, revision) {
+    if (!revision || revision === state.revision) return state;
+    const old = recent.get(revision);
+    return old?.book === book && old.until > Date.now() ? old.state : null;
+  }
+
+  function selectedBook(request, query, key = authKey(request)) {
+    if (!query.has('book')) return readerBook(key);
+    requireLibrary(request);
+    const book = query.get('book');
+    requireValid(ID.test(book), '书籍标识无效。');
+    return book;
+  }
+
+  function mutate(book, operation, queue = mutations) {
+    const pending = (queue.get(book) || Promise.resolve()).then(operation);
     const done = pending.catch(() => {});
-    mutations.set(book, done);
+    queue.set(book, done);
     void done.then(() => {
-      if (mutations.get(book) === done) mutations.delete(book);
+      if (queue.get(book) === done) queue.delete(book);
     });
     return pending;
   }
@@ -409,15 +587,24 @@ function createMobileSyncServer({ directory, adminKey, ffmpeg = process.env.WERE
     }
     if (!resource) {
       allow(request, response, 'DELETE');
-      await mutate(book, () => fs.rm(path.join(root, book), { recursive: true, force: true }));
+      await mutate(book, () => mutate(book, async () => {
+        await fs.rm(path.join(root, book), { recursive: true, force: true });
+        forgetRevisions(book);
+      }), publicationChanges);
       return reply(response, 200, { ok: true });
     }
-    allow(request, response, 'GET', 'PUT');
+    allow(request, response, 'GET', 'HEAD', 'PUT');
+    if (request.method === 'HEAD') {
+      const state = await bookState(book);
+      if (state.sourceFingerprint) response.setHeader('X-Weread-Snapshot', state.sourceFingerprint);
+      return reply(response, 200);
+    }
     if (request.method === 'GET') return reply(response, 200, { ok: true, key: capability(book), ...sessionData(book, await bookState(book), { admin: true }) });
 
     const input = await readJSON(request, response, MAX_MANIFEST);
-    const manifest = normalizeManifest(input);
-    const fingerprint = createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+    const incoming = normalizeManifest(input);
+    const handoff = input.handoff === true;
+    const automatic = !handoff && typeof input.sourceFingerprint === 'string' && HASH.test(input.sourceFingerprint);
     const disconnected = new AbortController();
     const cancel = () => disconnected.abort();
     const signal = AbortSignal.any([disconnected.signal, AbortSignal.timeout(MEDIA_TIMEOUT)]);
@@ -425,23 +612,39 @@ function createMobileSyncServer({ directory, adminKey, ffmpeg = process.env.WERE
     request.socket.setTimeout(MEDIA_TIMEOUT + 30_000);
     try {
       return await mutate(book, async () => {
+        const previous = await readState(root, book);
+        const manifest = automatic ? mergeManifest(previous?.manifest, incoming) : incoming;
+        const serialized = JSON.stringify(manifest);
+        const fingerprint = createHash('sha256').update(serialized).digest('hex');
+        if (automatic && Buffer.byteLength(serialized) > MAX_MANIFEST) {
+          throw new HttpError(413, '合并后的书籍清单超过大小上限。');
+        }
         const audio = new Set(manifest.pages.flatMap(page => page.segments.filter(segment => segment.ready).map(segment => segment.audioKey)));
         for (const key of audio) {
           if (!await regularFile(audioFile(root, book, key))) throw new HttpError(422, '清单引用的音频尚未上传。');
         }
-        const previous = await readState(root, book);
-        const handoff = input.handoff === true;
-        const cursor = handoff ? cursorFor(manifest, manifest.start) : previous?.cursor ?? null;
-        const initial = progressIn(manifest, cursor) || manifest.start;
+        const initial = progressIn(manifest, handoff ? null : previous?.cursor) || manifest.start;
         const stream = await publishStream({ root, book, manifest, initial, ffmpeg, ffprobe, signal });
-        signal.throwIfAborted();
-        const samePublication = previous?.fingerprint === fingerprint && (previous.stream?.key ?? null) === (stream?.key ?? null);
-        const revision = !handoff && samePublication
-          ? previous.revision
-          : createHash('sha256').update(fingerprint).update(randomUUID()).digest('hex');
-        await writeState(root, book, { revision, fingerprint, manifest, cursor, stream });
-        return reply(response, 200, { ok: true, key: capability(book), revision });
-      });
+        return mutate(book, async () => {
+          signal.throwIfAborted();
+          // Media assembly can take minutes. Preserve checkpoints accepted while it ran.
+          const latest = await readState(root, book);
+          const cursor = handoff ? cursorFor(manifest, manifest.start) : latest?.cursor ?? null;
+          const samePublication = latest?.fingerprint === fingerprint && (latest.stream?.key ?? null) === (stream?.key ?? null);
+          const revision = !handoff && samePublication
+            ? latest.revision
+            : createHash('sha256').update(fingerprint).update(randomUUID()).digest('hex');
+          await writeState(root, book, {
+            revision, fingerprint, manifest, cursor, stream,
+            updatedAt: samePublication ? latest.updatedAt || Date.now() : Date.now(),
+            ...(automatic ? { sourceFingerprint: input.sourceFingerprint } : {})
+          });
+          if (automatic && latest && revision !== latest.revision) retainRevision(book, latest);
+          if (!automatic) forgetRevisions(book);
+          if (automatic&&manifest.pages.some(page=>page.bookPage))await pruneBookStreams(book,stream);
+          return reply(response, 200, { ok: true, key: capability(book), revision });
+        });
+      }, publicationChanges);
     } catch (error) {
       if (signal.aborted) throw new HttpError(503, '音频流生成已取消或超时。');
       throw error;
@@ -452,21 +655,32 @@ function createMobileSyncServer({ directory, adminKey, ffmpeg = process.env.WERE
   }
 
   async function handleReader(request, response) {
-    if (request.url === '/api/session') {
-      allow(request, response, 'GET');
-      const book = readerBook(authKey(request));
-      return reply(response, 200, sessionData(book, await bookState(book)));
+    const [resource, search] = request.url.split('?', 2);
+    const selection = new URLSearchParams(search);
+    if (resource === '/api/session') {
+      allow(request, response, 'GET', 'HEAD');
+      const book = selectedBook(request, selection);
+      const state = await bookState(book);
+      if (request.method === 'HEAD') {
+        response.setHeader('X-Weread-Revision', state.revision);
+        response.setHeader('X-Weread-Cached-Pages', state.manifest.pages.filter(page => page.segments.every(segment => segment.ready)).length);
+        return reply(response, 200);
+      }
+      return reply(response, 200, sessionData(book, state));
     }
-    if (request.url === '/api/progress') {
+    if (resource === '/api/progress') {
       allow(request, response, 'POST');
-      const book = readerBook(authKey(request));
+      const book = selectedBook(request, selection);
+      if (selection.has('book') && request.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, '请在书架页面操作。');
       const input = await readJSON(request, response, 4096);
       requireValid(typeof input?.revision === 'string' && HASH.test(input.revision), '同步版本无效。');
       return mutate(book, async () => {
         const state = await bookState(book);
         const { revision, manifest } = state;
-        if (input.revision !== revision) return reply(response, 409, { ok: false, revision, progress: progressIn(manifest, state.cursor) });
-        state.cursor = cursorFor(manifest, position(input, manifest.pages));
+        const source = readRevision(book, state, input.revision);
+        const cursor = source && cursorFor(source.manifest, position(input, source.manifest.pages));
+        if (!progressIn(manifest, cursor)) return reply(response, 409, { ok: false, revision, progress: progressIn(manifest, state.cursor) });
+        state.cursor = cursor;
         await writeState(root, book, state);
         return reply(response, 200, { ok: true, revision, progress: progressIn(manifest, state.cursor) });
       });
@@ -476,9 +690,10 @@ function createMobileSyncServer({ directory, adminKey, ffmpeg = process.env.WERE
     if (!streamMatch && !match) throw new HttpError(404, '此页面不存在。');
     allow(request, response, 'GET', 'HEAD');
     const query = new URLSearchParams(streamMatch ? streamMatch[1] : match[3]);
-    const book = readerBook(query.get('key'));
-    const state = await bookState(book);
-    if (query.has('revision') && query.get('revision') !== state.revision) throw new HttpError(409, '书籍已更新，请重新打开。');
+    const book = selectedBook(request, query, query.get('key'));
+    const latest = await bookState(book);
+    const state = readRevision(book, latest, query.get('revision'));
+    if (!state) throw new HttpError(409, '书籍已更新，请重新打开。');
     if (streamMatch) {
       if (!state.stream) throw new HttpError(404, '此位置尚无连续音频流。');
       return serveAudio(request, response, streamFile(path.join(root, book, 'streams'), state.stream.key), 'audio/mp4');
@@ -495,7 +710,15 @@ function createMobileSyncServer({ directory, adminKey, ffmpeg = process.env.WERE
     response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
 
     async function route() {
-      const asset = STATIC.get(request.url);
+      if (['/api/library', '/api/library/login', '/api/library/logout'].includes(request.url)) {
+        return handleLibrary(request, response);
+      }
+      if (request.url === '/api/sync/check') {
+        allow(request, response, 'GET');
+        if (!safeEqual(authKey(request), adminKey)) throw new HttpError(401, '同步管理密钥无效。');
+        return reply(response, 200, { autoSync: Boolean(libraryPassphrase) });
+      }
+      const asset = STATIC.get(request.url) || (BOOK_PAGE.test(request.url) ? STATIC.get('/') : null);
       if (asset) {
         allow(request, response, 'GET', 'HEAD');
         const content = await fs.readFile(path.join(__dirname, '../desktop', asset[0]));
@@ -527,7 +750,8 @@ if (require.main === module) {
   try {
     const server = createMobileSyncServer({
       directory: process.env.WEREAD_SYNC_DATA_DIR,
-      adminKey: process.env.WEREAD_SYNC_ADMIN_KEY
+      adminKey: process.env.WEREAD_SYNC_ADMIN_KEY,
+      libraryPassphrase: process.env.WEREAD_SYNC_LIBRARY_PASSPHRASE
     });
     const address = process.env.WEREAD_SYNC_HOST || '127.0.0.1';
     const port = Number(process.env.WEREAD_SYNC_PORT || 8787);

@@ -66,12 +66,24 @@ function cachedExcerpt(store, url, book) {
   return pages;
 }
 
-function buildMobileListenSource({ store, url, title, config, position }) {
+function cachedArchive(store, url, book) {
+  const pages = store.pages.filter(page => isSelectedPage(page, book));
+  const order = new Map();
+  for (const [index, { title }] of (store.catalog(url)?.chapters || []).entries()) {
+    if (!order.has(title)) order.set(title, index);
+  }
+  return pages.sort((a, b) => {
+    if (a.bookPage || b.bookPage) return (a.bookPage ?? Infinity) - (b.bookPage ?? Infinity);
+    return (order.get(a.chapter) ?? Infinity) - (order.get(b.chapter) ?? Infinity);
+  });
+}
+
+function buildMobileListenSource({ store, url, title, config, position, archive = false }) {
   const book = bookIdentity(url);
   const voice = voiceIdentity(config);
   const voiceKey = JSON.stringify(voice);
   const live = isSelectedPage(position, book) && voiceKey === JSON.stringify(voiceIdentity(position.config));
-  const selectedPages = live ? [position] : cachedExcerpt(store, url, book);
+  const selectedPages = live ? [position] : archive ? cachedArchive(store, url, book) : cachedExcerpt(store, url, book);
   if (live && Array.isArray(position.nextPages)) {
     for (const page of position.nextPages) {
       if (!isSelectedPage(page, book)) break;
@@ -86,7 +98,10 @@ function buildMobileListenSource({ store, url, title, config, position }) {
   for (const page of selectedPages) {
     const rawText = typeof page.rawText === 'string' && page.rawText.trim() ? page.rawText : page.text;
     const pageId = stableId(['mobile-listen-page', book, rawText.replace(/\s/gu, '')]);
-    if (seen.has(pageId)) break;
+    if (seen.has(pageId)) {
+      if (archive) continue;
+      break;
+    }
     seen.add(pageId);
     const pageIdentities = [];
     const segments = splitAudioText(page.text, voice?.engine === 'breeze' ? 120 : 600).map((text, index) => {
@@ -102,7 +117,7 @@ function buildMobileListenSource({ store, url, title, config, position }) {
       };
     });
     if (segments.length) {
-      pages.push({ id: pageId, chapter: page.chapter || '', segments });
+      pages.push({ id: pageId, chapter: page.chapter || '', ...(page.bookPage?{bookPage:page.bookPage}:{}), segments });
       identities.push(pageIdentities);
     }
   }

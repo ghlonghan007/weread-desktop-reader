@@ -6,7 +6,7 @@ const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
 const {createHash}=require('node:crypto');
-const {MobileSyncSettings,publishMobileBook,syncOrigin}=require('../desktop/mobile-sync-client.cjs');
+const {MobileSyncSettings,publishMobileBook,syncOrigin,verifyMobileAutoSync,syncedMobileBookLink}=require('../desktop/mobile-sync-client.cjs');
 
 test('手机同步只允许 HTTPS 和回环测试，保存密钥时绑定服务地址',async t=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'weread-mobile-settings-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
@@ -51,4 +51,17 @@ test('手机同步按音频摘要去重，所有音频成功后才提交书和�
  assert.deepEqual(commit.start,manifest.start);
  assert.deepEqual(commit.pages[0].segments.map(item=>item.audioKey),[hash,hash,undefined]);
  assert.equal(JSON.stringify(commit).includes(file),false);
+});
+
+test('服务只有单书续读时仍能开启自动同步并获取稳定书籍地址',async()=>{
+ const origin='https://phone.example',key='test-key-12345678901234567890',book='a'.repeat(64),reader=book+'.'+'A'.repeat(43);
+ const features=await verifyMobileAutoSync({origin,key,fetchImpl:async()=>({ok:true,json:async()=>({autoSync:false})})});
+ assert.deepEqual(features,{library:false});
+ const link=await syncedMobileBookLink({origin,key,book,fetchImpl:async(url,options)=>{
+  assert.equal(url,origin+'/api/sync/books/'+book+'/manifest');
+  assert.equal(options.headers.Authorization,'Bearer '+key);
+  assert.equal(options.redirect,'error');
+  return {ok:true,json:async()=>({ok:true,key:reader})};
+ }});
+ assert.equal(link,origin+'/#key='+reader);
 });
