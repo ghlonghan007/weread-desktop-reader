@@ -136,6 +136,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  const formattedReadAhead=async function*(request){for await(const next of readAhead(request)){const result=await formatForReading({text:next.text,chapter:next.chapter||'',url:next.url,signal:request.signal,priority:'high'});persistForegroundPage({url:next.url,chapter:next.chapter||'',rawText:next.text,text:result.text,agent:result.agent===true,fallback:result.fallback===true});yield {...next,rawText:next.text,text:result.text,agent:result.agent===true,fallback:result.fallback===true};}};
  const service=new SpeechSession({cache,settings:{public:selectedSettings,getKey:()=>engineKey(settings.public().engine)},player,breezeVoice:()=>getVoice(breeze.voiceId),readAhead:formattedReadAhead,status,synthesize:async request=>{const data=await synthesize(request,'high');persistForegroundAudio(request,data);return data;},diagnostic,onLyrics:value=>{if(!win.isDestroyed())win.webContents.send('reader:lyrics',value);},onTimeline:value=>{if(!win.isDestroyed())win.webContents.send('reader:timeline',value);},onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('reader:cache-state',progress);try{const safe=Object.fromEntries(['retainedSegments','readySegments','totalSegments','current','last','knownPages','readyPages','waiting','blocked','generatedSegments','duplicateGenerations','windowHistory','recentPlaybacks','lastPlayback'].filter(k=>Object.hasOwn(progress,k)).map(k=>[k,progress[k]]));fs.writeFileSync(path.join(app.getPath('userData'),'cache-progress.json'),JSON.stringify(safe),{mode:0o600});}catch{}}});
  let voiceRevision=0;
+ const cachedAuthor=book=>(bookCache?.tasks||[]).find(task=>task.book===book&&task.author)?.author||'';
  function broadcastPrecache(state){
   state={...state,voiceRevision};
   if(!win.isDestroyed())win.webContents.send('reader:precache-state',state);
@@ -175,6 +176,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    for(const task of bookCache.tasks||[])if(task.book===book)add(task);
    return [...voices.values()];
   },
+  getAuthor:book=>cachedAuthor(book),
   onStatus:value=>{
    if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.webContents.send('reader:mobile-auto-status',value);
   }
@@ -272,7 +274,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
   mobileUpload=controller;
   precacheMutations++;
   try{
-   const {manifest,resolveAudio}=buildMobileListenSource({store:persistentStore,url:request.url,title:request.title,config,position});
+   const {manifest,resolveAudio}=buildMobileListenSource({store:persistentStore,url:request.url,title:request.title,author:cachedAuthor(bookIdentity(request.url)),config,position});
    const {origin,key}=mobileSettings.resolve(request.origin,request.key);
    const result=await publishMobileBook({origin,key,book:mobileBookID(bookIdentity(request.url)),manifest,resolveAudio,handoff,signal:controller.signal});
    mobileAddress=result.url;

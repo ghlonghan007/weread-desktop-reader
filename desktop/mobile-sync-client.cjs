@@ -146,7 +146,7 @@ async function publishMobileBook({origin,key,book,manifest,resolveAudio,handoff=
  }
  const response=await request('/manifest',{
   method:'PUT',headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({title:manifest.title,pages,start:manifest.start,handoff:handoff===true,...(sourceFingerprint?{sourceFingerprint}:{})})
+  body:JSON.stringify({title:manifest.title,...(manifest.author?{author:manifest.author}:{}),pages,start:manifest.start,handoff:handoff===true,...(sourceFingerprint?{sourceFingerprint}:{})})
  });
  if(!response.ok){
   if(response.status===422)knownAudio?.clear();

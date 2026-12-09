@@ -134,7 +134,9 @@ function normalizeManifest(value) {
     const bookPage = Number.isSafeInteger(page.bookPage) && page.bookPage > 0 ? page.bookPage : null;
     return { id: page.id, chapter: page.chapter, ...(bookPage ? { bookPage } : {}), segments };
   });
-  return { title: value.title.trim(), pages, start: position(value.start, pages) };
+  const author = value.author ?? '';
+  requireValid(typeof author === 'string' && author.length <= 200, '作者无效。');
+  return { title: value.title.trim(), ...(author.trim() ? { author: author.trim() } : {}), pages, start: position(value.start, pages) };
 }
 
 async function regularFile(file) {
@@ -246,7 +248,7 @@ function mergeManifest(previous, incoming) {
   const incomingStart = cursorFor(incoming, incoming.start);
   const oldStart = cursorFor(previous, previous.start);
   const start = progressIn({ pages }, incomingStart) || progressIn({ pages }, oldStart);
-  return normalizeManifest({ title: incoming.title, pages, start });
+  return normalizeManifest({ title: incoming.title, author: incoming.author || previous.author, pages, start });
 }
 
 function cursorFor(manifest, at) {
@@ -374,12 +376,12 @@ async function publishStream({ root, book, manifest, initial, ffmpeg, ffprobe, s
 }
 
 function sessionData(book, state, { admin = false } = {}) {
-  const { title, pages, start } = state.manifest;
+  const { title, author = '', pages, start } = state.manifest;
   const progress = progressIn(state.manifest, state.cursor);
   const current = progress ? { page: progress.page, segment: progress.segment, time: progress.time } : start;
   const readablePages = pages.map(page => ({ ...page, segments: page.segments.map(({ audioKey, ext, ...segment }) => segment) }));
   const stream = state.stream && { duration: state.stream.duration, cues: state.stream.cues };
-  return { id: book, revision: state.revision, sync: true, title, pages: admin ? pages : readablePages, start: current, progress, stream: stream ?? null };
+  return { id: book, revision: state.revision, sync: true, title, author, pages: admin ? pages : readablePages, start: current, progress, stream: stream ?? null };
 }
 
 function byteRange(header, size) {
@@ -471,11 +473,14 @@ function createMobileSyncServer({ directory, adminKey, libraryPassphrase = '', f
         if (!entry.isDirectory() || !ID.test(entry.name)) continue;
         const state = await readState(root, entry.name);
         if (!state) continue;
+        const { pages } = state.manifest;
         const progress = progressIn(state.manifest, state.cursor);
         books.push({
-          id: entry.name, title: state.manifest.title,
-          chapter: state.manifest.pages[(progress || state.manifest.start).page].chapter,
-          cachedPages: state.manifest.pages.filter(page => page.segments.every(segment => segment.ready)).length,
+          id: entry.name, title: state.manifest.title, author: state.manifest.author || '',
+          chapter: pages[(progress || state.manifest.start).page].chapter,
+          syncedChapter: pages.findLast(page => page.segments.some(segment => segment.ready))?.chapter ?? null,
+          cachedPages: pages.filter(page => page.segments.every(segment => segment.ready)).length,
+          totalPages: pages.length,
           listeningAt: progress?.updatedAt || null, updatedAt: state.updatedAt || 0
         });
       }

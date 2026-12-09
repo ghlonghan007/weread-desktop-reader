@@ -17,7 +17,7 @@ const manifest={
  start:{page:0,segment:1,time:5}
 };
 
-async function mobilePage({session=manifest,status=200,storage=new Map(),hash='#key='+key,pathname='/',libraryBooks=[],librarySignedIn=false,progressStatuses=[]}={}){
+async function mobilePage({session=manifest,status=200,storage=new Map(),hash='#key='+key,pathname='/',libraryBooks=[],librarySignedIn=false,progressStatuses=[],history={pushState(){}}}={}){
  const {document,Event}=parseHTML(fs.readFileSync('desktop/mobile-listen.html','utf8'));
  const requests=[],polls=[];
  const audio=document.getElementById('audio');
@@ -34,7 +34,7 @@ async function mobilePage({session=manifest,status=200,storage=new Map(),hash='#
  };
  vm.runInNewContext(fs.readFileSync('desktop/mobile-listen.js','utf8'),{
   document,location:{hash,pathname},URLSearchParams,
-  window:{localStorage,addEventListener(){},setInterval(fn){polls.push(fn);}},
+  window:{localStorage,history,addEventListener(){},setInterval(fn){polls.push(fn);}},
   fetch:async(url,options)=>{
    requests.push({url,options});
    if(url==='/api/library')return {ok:librarySignedIn,status:librarySignedIn?200:401,json:async()=>({books:libraryBooks})};
@@ -44,9 +44,10 @@ async function mobilePage({session=manifest,status=200,storage=new Map(),hash='#
    }
    if(url.startsWith('/api/progress')){
     const status=progressStatuses.shift()??200;
+    if(status===0)throw new TypeError('offline');
     return {ok:status===200,status,json:async()=>({progress:{...JSON.parse(options.body),updatedAt:200}})};
    }
-   const value=typeof session==='function'?session():session;
+   const value=typeof session==='function'?session(url):session;
    return {ok:status===200,status,headers:{get:name=>({'x-weread-revision':value.revision,'x-weread-cached-pages':String(value.pages.filter(page=>page.segments.every(item=>item.ready)).length)})[name]},json:async()=>value};
   }
  });
@@ -226,4 +227,110 @@ test('手机显示已缓存并自动接收新完成的书页，播放时保持�
  await wait();
  assert.notEqual(audio.getAttribute('src'),src);
  assert.match(d.getElementById('page-position').textContent,/\/ 2 页/);
+});
+
+function bookSession(id,title,{revision='r1',progress=null}={}){
+ const pages=manifest.pages.map((page,p)=>({...page,id:id+'-p'+p,segments:page.segments.map((item,i)=>({...item,id:'s'+i}))}));
+ return {...manifest,id,title,pages,sync:true,revision,progress};
+}
+const settle=async()=>{for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));};
+const bookOf=url=>new URL(url,'https://reader.test').searchParams.get('book');
+const shelf=[
+ {id:'book-a',title:'甲书',author:'作者甲',syncedChapter:'续章',cachedPages:1,totalPages:2,chapter:'起章',listeningAt:100},
+ {id:'book-b',title:'<乙书>',author:'',syncedChapter:'起章',cachedPages:1,totalPages:2,chapter:'起章',listeningAt:null}
+];
+
+test('听书页内换书：书架显示作者与同步章节，换书前保存位置，换回后恢复原书位置',async()=>{
+ let h;
+ const remembered=id=>{
+  const sent=h?.requests.filter(item=>item.url==='/api/progress?book='+id).at(-1);
+  return sent?{...JSON.parse(sent.options.body),updatedAt:300}:null;
+ };
+ const pushed=[];
+ h=await mobilePage({pathname:'/book/book-a',hash:'',librarySignedIn:true,libraryBooks:shelf,
+  session:url=>{const id=bookOf(url);return bookSession(id,id==='book-a'?'甲书':'<乙书>',{progress:remembered(id)});},
+  history:{pushState:(state,title,url)=>pushed.push(url)}});
+ const {document:d,audio,Event,requests}=h;
+ assert.equal(d.getElementById('switch-book').hidden,false);
+ audio.dispatchEvent(new Event('loadedmetadata'));
+ d.getElementById('next-page').onclick();
+ await settle();
+ assert.match(d.getElementById('chapter-title').textContent,/续章/);
+ audio.paused=false;
+
+ d.getElementById('switch-book').onclick();
+ await settle();
+ assert.equal(d.getElementById('library').hidden,false);
+ assert.equal(d.getElementById('reader').hidden,true);
+ assert.equal(d.getElementById('library-close').hidden,false);
+ const [first,second]=d.querySelectorAll('#library-books a');
+ assert.equal(first.getAttribute('aria-current'),'true');
+ assert.match(first.textContent,/正在听/);
+ assert.match(first.textContent,/作者甲/);
+ assert.match(first.textContent,/已同步至 续章/);
+ assert.match(first.textContent,/已缓存 1 \/ 2 页/);
+ assert.match(first.textContent,/上次听到 起章/);
+ assert.equal(second.hasAttribute('aria-current'),false);
+ assert.match(second.textContent,/<乙书>/);
+ assert.match(second.textContent,/尚未收听/);
+ assert.equal(d.querySelector('#library-books img'),null);
+
+ const playsBefore=h.plays();
+ second.onclick({preventDefault(){}});
+ await settle();
+ assert.deepEqual(pushed,['/book/book-b']);
+ assert.equal(d.getElementById('book-title').textContent,'<乙书>');
+ assert.equal(d.getElementById('library').hidden,true);
+ assert.equal(audio.getAttribute('src'),'/api/stream?book=book-b&revision=r1');
+ const savedA=requests.findIndex(item=>item.url==='/api/progress?book=book-a');
+ assert.ok(savedA>=0&&savedA<requests.findIndex(item=>item.url==='/api/session?book=book-b'));
+ assert.equal(h.plays(),playsBefore+1);
+
+ d.getElementById('switch-book').onclick();
+ await settle();
+ d.querySelectorAll('#library-books a')[0].onclick({preventDefault(){}});
+ await settle();
+ assert.deepEqual(pushed,['/book/book-b','/book/book-a']);
+ assert.equal(d.getElementById('book-title').textContent,'甲书');
+ assert.match(d.getElementById('chapter-title').textContent,/续章/);
+});
+
+test('离线换书后再换回，按书保存的本地位置在新版本中仍能恢复',async()=>{
+ let revisionA='r1';
+ const h=await mobilePage({pathname:'/book/book-a',hash:'',librarySignedIn:true,libraryBooks:shelf,
+  progressStatuses:Array(10).fill(0),
+  session:url=>{const id=bookOf(url);return bookSession(id,id,{revision:id==='book-a'?revisionA:'r1'});}});
+ const {document:d}=h;
+ d.getElementById('next-page').onclick();
+ await settle();
+ assert.match(d.getElementById('sync-status').textContent,/重试/);
+ assert.deepEqual(JSON.parse(h.storage.get('weread-mobile-book:book-a')),{pageId:'book-a-p1',segmentId:'s0',time:0});
+
+ d.getElementById('switch-book').onclick();
+ await settle();
+ d.querySelectorAll('#library-books a')[1].onclick({preventDefault(){}});
+ await settle();
+ assert.equal(d.getElementById('book-title').textContent,'book-b');
+ assert.match(d.getElementById('chapter-title').textContent,/起章/);
+
+ revisionA='r2';
+ d.getElementById('switch-book').onclick();
+ await settle();
+ d.querySelectorAll('#library-books a')[0].onclick({preventDefault(){}});
+ await settle();
+ assert.equal(d.getElementById('book-title').textContent,'book-a');
+ assert.match(d.getElementById('chapter-title').textContent,/续章/);
+});
+
+test('书架会话失效时回到口令登录，返回收听保留当前书',async()=>{
+ const h=await mobilePage({pathname:'/book/book-a',hash:'',libraryBooks:shelf,session:bookSession('book-a','甲书')});
+ const {document:d}=h;
+ d.getElementById('switch-book').onclick();
+ await settle();
+ assert.equal(d.getElementById('library-login').hidden,false);
+ assert.equal(d.getElementById('library-heading').textContent,'换书');
+ d.getElementById('library-close').onclick();
+ assert.equal(d.getElementById('library').hidden,true);
+ assert.equal(d.getElementById('reader').hidden,false);
+ assert.equal(d.getElementById('switch-book').hidden,false);
 });
