@@ -227,9 +227,9 @@ button:focus-visible, summary:focus-visible, input:focus-visible, #chapter-title
 }
 
 .library { flex: 1; overflow: auto; }
-.library-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.library-header h1 { font-size: 1.625rem; margin-block: 1.25rem; }
-.library button, #back-library {
+.library-header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.library-header h1 { flex: 1; font-size: 1.625rem; margin-block: 1.25rem; }
+.library button, #switch-book {
  min-height: 2.75rem;
  padding: .625rem .875rem;
  border: 1px solid var(--line);
@@ -237,7 +237,7 @@ button:focus-visible, summary:focus-visible, input:focus-visible, #chapter-title
  color: var(--accent);
  background: var(--surface);
 }
-#back-library { flex: none; font-size: .8125rem; text-decoration: none; }
+#switch-book { flex: none; font-size: .8125rem; }
 #library-login {
  display: grid;
  max-width: 26rem;
@@ -268,7 +268,10 @@ button:focus-visible, summary:focus-visible, input:focus-visible, #chapter-title
  text-decoration: none;
  overflow-wrap: anywhere;
 }
-#library-books small { color: var(--muted); }
+#library-books a[aria-current="true"] { border-color: var(--accent); background: var(--selected); }
+#library-books small { color: var(--muted); line-height: 1.5; }
+#library-books .book-author { color: var(--muted); font-size: .875rem; }
+#library-books .book-now { justify-self: start; padding: .05rem .5rem; border-radius: 1rem; background: var(--accent); color: var(--surface); font-size: .75rem; }
 
 .mobile-cache-state{margin:12px 0 0;color:#456c59;font-size:.82rem;line-height:1.5}
 .mobile-cache-state:empty{display:none}

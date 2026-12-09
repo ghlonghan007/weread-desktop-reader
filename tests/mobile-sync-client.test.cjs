@@ -39,7 +39,7 @@ test('手机同步按音频摘要去重，所有音频成功后才提交书和�
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>server.close());
  const origin='http://127.0.0.1:'+server.address().port;
- const manifest={title:'测试',pages:[{id:'p',chapter:'第一章',segments:[{id:'a',text:'甲',ready:true},{id:'b',text:'乙',ready:true},{id:'c',text:'丙',ready:false}]}],start:{page:0,segment:1,time:1.5}};
+ const manifest={title:'测试',author:'测试作者',pages:[{id:'p',chapter:'第一章',segments:[{id:'a',text:'甲',ready:true},{id:'b',text:'乙',ready:true},{id:'c',text:'丙',ready:false}]}],start:{page:0,segment:1,time:1.5}};
  const result=await publishMobileBook({origin,key,book,manifest,resolveAudio:()=>({file,ext:'.wav'}),handoff:true});
  assert.equal(result.url,origin+'/#key='+readerKey);
  assert.deepEqual(calls.map(call=>call[0]),['HEAD','PUT','PUT']);
@@ -48,6 +48,7 @@ test('手机同步按音频摘要去重，所有音频成功后才提交书和�
  assert.deepEqual(calls[1][3],contents);
  const commit=JSON.parse(calls[2][3]);
  assert.equal(commit.handoff,true);
+ assert.equal(commit.author,'测试作者');
  assert.deepEqual(commit.start,manifest.start);
  assert.deepEqual(commit.pages[0].segments.map(item=>item.audioKey),[hash,hash,undefined]);
  assert.equal(JSON.stringify(commit).includes(file),false);

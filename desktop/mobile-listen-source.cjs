@@ -78,7 +78,7 @@ function cachedArchive(store, url, book) {
   });
 }
 
-function buildMobileListenSource({ store, url, title, config, position, archive = false }) {
+function buildMobileListenSource({ store, url, title, author, config, position, archive = false }) {
   const book = bookIdentity(url);
   const voice = voiceIdentity(config);
   const voiceKey = JSON.stringify(voice);
@@ -134,7 +134,8 @@ function buildMobileListenSource({ store, url, title, config, position, archive 
   }
 
   const savedTitle = store.pages.find(page => isSelectedPage(page, book) && page.title)?.title;
-  const manifest = { title: title?.trim() || savedTitle || '未命名书籍', pages, start };
+  const writer = typeof author === 'string' ? author.trim().slice(0, 200) : '';
+  const manifest = { title: title?.trim() || savedTitle || '未命名书籍', ...(writer ? { author: writer } : {}), pages, start };
   function resolveAudio(page, segment) {
     if (!Number.isSafeInteger(page) || !Number.isSafeInteger(segment)) return null;
     const entry = findAudio(store, identities[page]?.[segment]);

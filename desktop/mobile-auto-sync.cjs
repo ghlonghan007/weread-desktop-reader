@@ -13,11 +13,11 @@ function cachedBooks(store) {
   return books;
 }
 
-function cachedSource(store, page, voices) {
+function cachedSource(store, page, voices, author) {
   let chosen;
   let highest = -1;
   for (const config of voices.length ? voices : [null]) {
-    const source = buildMobileListenSource({ store, url: page.url, config, archive: true });
+    const source = buildMobileListenSource({ store, url: page.url, author, config, archive: true });
     const count = source.manifest.pages.reduce((total, page) => total + page.segments.filter(segment => segment.ready).length, 0);
     if (count <= highest) continue;
     highest = count;
@@ -27,9 +27,10 @@ function cachedSource(store, page, voices) {
 }
 
 class MobileAutoSync {
-  constructor({ store, getVoices, canRun = () => true, publish = publishMobileBook, onStatus = () => {}, delay = 60000 }) {
+  constructor({ store, getVoices, getAuthor = () => '', canRun = () => true, publish = publishMobileBook, onStatus = () => {}, delay = 60000 }) {
     this.store = store;
     this.getVoices = getVoices;
+    this.getAuthor = getAuthor;
     this.canRun = canRun;
     this.publish = publish;
     this.onStatus = onStatus;
@@ -119,7 +120,7 @@ class MobileAutoSync {
     for (const [book, page] of books) {
       if (signal.aborted) return;
       try {
-        const source = cachedSource(this.store, page, this.getVoices(book));
+        const source = cachedSource(this.store, page, this.getVoices(book), this.getAuthor(book));
         const sourceFingerprint = createHash('sha256').update(JSON.stringify(source.manifest)).digest('hex');
         if (this.completed.get(book) === sourceFingerprint) continue;
         let knownAudio=this.knownAudio.get(book);

@@ -338,3 +338,56 @@ test('页级缓存更新可查询已完成页数并按整本页序延长同一�
  await assert.rejects(fs.access(obsolete),{code:'ENOENT'});
  assert.equal((await request(url,'/api/stream?key='+key+'&revision='+first.data.revision,{headers:{Range:'bytes=0-9'}})).status,206);
 });
+
+test('书架列出多本书的作者与已同步章节，每本书分别保存收听位置', async t => {
+  const { close, start } = await fixture(t);
+  await close();
+  const libraryPassphrase = 'fixture-library-passphrase';
+  const url = await start({ libraryPassphrase });
+  const other = 'other-book';
+  const otherPath = '/api/sync/books/' + other;
+  assert.equal((await publish(url, { ...manifest, author: 7 })).status, 400);
+  assert.equal((await publish(url, { ...manifest, author: '作'.repeat(201) })).status, 400);
+  await upload(url);
+  assert.equal((await publish(url, { ...manifest, author: '  作者甲  ' })).status, 200);
+  assert.equal((await request(url, otherPath + '/audio/' + digest, { method: 'PUT', key: adminKey, body: audio })).status, 201);
+  const otherManifest = {
+    title: '乙书',
+    pages: [
+      { id: 'other-a', chapter: '第一章', segments: [{ id: 'o1', text: '甲', ready: true, duration: 30, audioKey: digest, ext: '.wav' }] },
+      { id: 'other-b', chapter: '第二章', segments: [{ id: 'o2', text: '乙', ready: false }] }
+    ],
+    start: { page: 0, segment: 0, time: 0 }
+  };
+  assert.equal((await request(url, otherPath + '/manifest', { method: 'PUT', key: adminKey, body: otherManifest })).status, 200);
+  const merged = await publish(url, { ...manifest, sourceFingerprint: 'c'.repeat(64) });
+  assert.equal(merged.status, 200);
+
+  const signedIn = await request(url, '/api/library/login', {
+    method: 'POST', body: { passphrase: libraryPassphrase }, headers: { 'Content-Type': 'application/json' }
+  });
+  const headers = { Cookie: signedIn.headers['set-cookie'][0].split(';')[0] };
+  const progress = async (id, time) => {
+    const session = await request(url, '/api/session?book=' + id, { headers });
+    assert.equal(session.status, 200);
+    return request(url, '/api/progress?book=' + id, { method: 'POST', headers, body: { page: 0, segment: 0, time, revision: session.data.revision } });
+  };
+  assert.equal((await progress(book, 4)).status, 200);
+  assert.equal((await progress(other, 9)).status, 200);
+  const shelf = (await request(url, '/api/library', { headers })).data.books;
+  const byId = Object.fromEntries(shelf.map(entry => [entry.id, entry]));
+  assert.deepEqual(Object.keys(byId).sort(), [other, book].sort());
+  assert.equal(byId[book].author, '作者甲');
+  assert.equal(byId[book].syncedChapter, '测试章');
+  assert.equal(byId[book].totalPages, 1);
+  assert.equal(byId[other].author, '');
+  assert.equal(byId[other].syncedChapter, '第一章');
+  assert.equal(byId[other].cachedPages, 1);
+  assert.equal(byId[other].totalPages, 2);
+  assert.ok(byId[other].listeningAt);
+  assert.ok(!JSON.stringify(shelf).includes(digest));
+  const session = await request(url, '/api/session?book=' + book, { headers });
+  assert.equal(session.data.author, '作者甲');
+  assert.equal(session.data.start.time, 4);
+  assert.equal((await request(url, '/api/session?book=' + other, { headers })).data.start.time, 9);
+});

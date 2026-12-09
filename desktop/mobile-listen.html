@@ -12,7 +12,7 @@
 <body>
  <header class="topbar">
   <div class="topbar-inner">
-   <a id="back-library" href="/" hidden>‹ 历史书架</a>
+   <button id="switch-book" type="button" hidden>‹ 换书</button>
    <strong id="book-title">随身听读</strong>
    <details id="contents" hidden>
     <summary>目录</summary>
@@ -27,7 +27,8 @@
  <main id="library" class="library" hidden>
   <div class="reading-column">
    <div class="library-header">
-    <h1>历史书架</h1>
+    <h1 id="library-heading">历史书架</h1>
+    <button id="library-close" type="button" hidden>返回收听</button>
     <button id="library-logout" type="button" hidden>退出登录</button>
    </div>
    <form id="library-login" hidden>

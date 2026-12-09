@@ -16,7 +16,7 @@ test('后台同步首次枚举缓存，跳过未变化书籍，失败后重试�
   let hold = false;
   let uploadStarted;
   const worker = new MobileAutoSync({
-    store, getVoices: () => [config], delay: 360000,
+    store, getVoices: () => [config], getAuthor: id => id === book ? ' 测试作者 ' : '', delay: 360000,
     publish: async ({ manifest, sourceFingerprint, signal }) => {
       calls.push({ manifest, sourceFingerprint });
       if (reject) throw new Error('network');
@@ -32,6 +32,7 @@ test('后台同步首次枚举缓存，跳过未变化书籍，失败后重试�
   await worker.flush();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].manifest.pages.length, 1);
+  assert.equal(calls[0].manifest.author, '测试作者');
   store.pages.push({ ...page, text: '新增测试正文。', rawText: '新增测试正文。' });
   reject = true;
   await worker.flush();
