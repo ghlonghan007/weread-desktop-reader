@@ -14,7 +14,7 @@ const {MobileSyncSettings,mobileBookID,publishMobileBook,verifyMobileAutoSync,sy
 const {MobileAutoSync}=require('./mobile-auto-sync.cjs');
 const makeQRCode=require('qrcode-generator');
 const SAMPLE='你好，这是微信读书朗读器的语音测试。后续页面会提前准备，音频在本机按段播放。';
-function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{},getPanel=()=>null,getPlaybackOptions=()=>({auto:true,prebuffer:true}),getReaderViewport=null,onOpenCachedBook=async()=>{}}){
+function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setRate=async()=>{},getPanel=()=>null,getPlaybackOptions=()=>({auto:true,prebuffer:true}),getReaderViewport=null,onOpenCachedBook=async()=>{},onAudio=()=>{},onAudioProgress=()=>{}}){
  const shellURL=pathToFileURL(path.join(__dirname,'shell.html')).href,settingsURL=pathToFileURL(path.join(__dirname,'settings.html')).href,precacheURL=pathToFileURL(path.join(__dirname,'precache.html')).href;
  const settings=new SpeechSettings({file:path.join(app.getPath('userData'),'speech-settings.json'),secure:safeStorage});
  const breezeAPI=new BreezeAPISettings({file:path.join(app.getPath('userData'),'breeze-api-settings.json'),secure:safeStorage});
@@ -34,7 +34,9 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  let settingsWindow=null,precacheWindow=null,disposed=false,preflight=null,scopeClearing=false,precacheMutations=0,speechRequests=0,settingsMutations=0,quickVoiceBusy=false;const backgroundWindows=new Set(),readerPool=new ReaderLeasePool(),precachePool=new ReaderLeasePool();
  let readingLayoutFallback=false;
  function setReadingLayoutFallback(value){readingLayoutFallback=value;if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.webContents.send('reader:layout-fallback',value);}
- const player=new AudioPlayer(command=>{if(!win.isDestroyed())win.webContents.send('reader:audio',command);},progress=>service.audioProgress(progress));
+ let desktopMuted=false;
+ const player=new AudioPlayer(command=>{if(!win.isDestroyed())win.webContents.send('reader:audio',command.type==='play'?{...command,muted:desktopMuted}:command);try{onAudio(command);}catch{}},progress=>{service.audioProgress(progress);try{onAudioProgress(progress);}catch{}});
+ function setDesktopMuted(value){desktopMuted=value===true;if(!win.isDestroyed())win.webContents.send('reader:audio',{type:'mute',muted:desktopMuted});}
  const trustedShell=event=>!win.isDestroyed()&&event.sender===win.webContents&&event.senderFrame===win.webContents.mainFrame&&event.senderFrame.url===shellURL;
  const trustedSettings=event=>settingsWindow&&!settingsWindow.isDestroyed()&&event.sender===settingsWindow.webContents&&event.senderFrame===settingsWindow.webContents.mainFrame&&event.senderFrame.url===settingsURL;
  const trustedPrecache=event=>precacheWindow&&!precacheWindow.isDestroyed()&&event.sender===precacheWindow.webContents&&event.senderFrame===precacheWindow.webContents.mainFrame&&event.senderFrame.url===precacheURL;
@@ -205,6 +207,9 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  ipcMain.handle('reader:open-precache',event=>{if(!trustedShell(event)&&!trustedSettings(event))return false;openPrecache();return true;});
  ipcMain.handle('reader:catalog',async(event,url)=>{
   if(!trustedShell(event)||!isBookURL(url))return {ok:false,error:'目录请求无效。'};
+  return readCatalog(url);
+ });
+ function readCatalog(url){
   const wc=view.webContents,current=wc&&!wc.isDestroyed()?wc.getURL():'';
   if(!isBookURL(current)||bookIdentity(current)!==bookIdentity(url))return {ok:false,error:'请先打开这本书以读取官方目录。'};
   const nonce=randomUUID();return new Promise(resolve=>{
@@ -213,7 +218,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    async function reply(e,payload){if(done||capturing||payload?.nonce!==nonce||payload.url!==current||!trustedReader(e,payload)||wc.getURL()!==current)return;const result=payload.result,items=result?.chapters;if(result?.status!=='ready'||!Array.isArray(items)||!items.length||items.length>1500)return finish({ok:false,error:'官方目录暂不可用，请检查页面是否已加载或清除官方目录搜索。'});const chapters=[];for(const [index,item] of items.entries()){if(!item||item.index!==index||typeof item.title!=='string'||!item.title.trim()||item.title.length>200||![1,2,3].includes(item.level)||typeof item.selected!=='boolean'||typeof item.locked!=='boolean')return finish({ok:false,error:'官方目录结构已变化。'});chapters.push({index,title:item.title,level:item.level,selected:item.selected,locked:item.locked});}if(chapters.filter(item=>item.selected).length>1)return finish({ok:false,error:'官方目录状态不明确。'});capturing=true;clearTimeout(timer);if(!scopeClearing){precacheMutations++;try{await persistentStore.saveCatalog(current,chapters);}catch{}finally{precacheMutations--;}}if(wc.isDestroyed()||wc.getURL()!==current)return finish({ok:false,error:'书页已变化，请重新打开目录。'});finish({ok:true,token:nonce,url:current,chapters});}
    ipcMain.on('reader:catalog-response',reply);wc.send('reader:catalog-request',nonce);
   });
- });
+ }
  ipcMain.handle('reader:chapter-check',async(event,request)=>{
   if(!trustedShell(event)||!request||!isBookURL(request.url)||typeof request.token!=='string'||!/^[0-9a-f-]{36}$/i.test(request.token)||!Number.isSafeInteger(request.index)||request.index<0||request.index>=1500)return {ok:false,error:'章节请求无效。'};
   const wc=view.webContents,current=wc&&!wc.isDestroyed()?wc.getURL():'';if(current!==request.url)return {ok:false,error:'书页已变化，请重新打开目录。'};
@@ -227,6 +232,23 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  let chapterJumping=false;
  ipcMain.handle('reader:chapter-jump',async(event,request)=>{
   if(!trustedShell(event)||!request||!isBookURL(request.url)||typeof request.token!=='string'||!/^[0-9a-f-]{36}$/i.test(request.token)||!Number.isSafeInteger(request.index)||request.index<0||request.index>=1500)return {ok:false,error:'章节请求无效。'};
+  return jumpChapter(request);
+ });
+ async function stepChapter(delta){
+  const wc=view.webContents,url=wc&&!wc.isDestroyed()?wc.getURL():'';
+  if(!isBookURL(url))throw new Error('请先在电脑上打开书页。');
+  const catalog=await readCatalog(url);
+  if(!catalog.ok)throw new Error(catalog.error);
+  const selected=catalog.chapters.findIndex(item=>item.selected);
+  if(selected<0)throw new Error('无法确认当前章节，请在电脑上打开目录确认。');
+  const index=selected+(delta>0?1:-1);
+  if(index<0)throw new Error('已经是第一章。');
+  if(index>=catalog.chapters.length)throw new Error('已经是最后一章。');
+  if(catalog.chapters[index].locked)throw new Error('该章节需要阅读权限，请在微信读书中处理。');
+  const result=await jumpChapter({url:catalog.url,token:catalog.token,index});
+  if(!result.ok)throw new Error(result.error);
+ }
+ function jumpChapter(request){
   const wc=view.webContents,current=wc&&!wc.isDestroyed()?wc.getURL():'';if(current!==request.url)return {ok:false,error:'书页已变化，请重新打开目录。'};if(chapterJumping)return {ok:false,error:'正在切换章节，请稍候。'};chapterJumping=true;
   const nonce=randomUUID();return new Promise(resolve=>{
    let done=false;const timer=setTimeout(()=>{if(!wc.isDestroyed())wc.send('reader:chapter-abort',nonce);finish({ok:false,error:'未能确认目标章节，请在微信读书中检查。'});},30000);
@@ -234,7 +256,7 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
    function reply(e,payload){if(payload?.nonce!==nonce||!isBookURL(payload.url)||bookIdentity(payload.url)!==bookIdentity(current)||!trustedReader(e,payload)||wc.getURL()!==payload.url)return;finish(payload.result?.ok===true?{ok:true}:{ok:false,error:typeof payload.result?.error==='string'?payload.result.error.slice(0,200):'章节定位未完成。'});}
    ipcMain.on('reader:chapter-jump-response',reply);wc.send('reader:chapter-jump',{nonce,token:request.token,index:request.index});
   });
- });
+ }
  ipcMain.handle('reader:mobile-listen',async(event,request)=>{
   if(!trustedShell(event)||disposed)return {ok:false,error:'手机同步请求无效。'};
   if(request?.action==='get')return {...autoSyncSettings(),auto:automaticSync.status().enabled};
@@ -466,6 +488,6 @@ function installSpeechHost({app,win,view,readerSession,status,getRate=()=>1,setR
  function clean(){automaticSync.dispose();mobileUpload?.abort();mobileAddress='';if(notifyShelfTimer){clearTimeout(notifyShelfTimer);notifyShelfTimer=null;}readerPool.dispose();precachePool.dispose();bookCache.dispose();synthScheduler.cancelAll();breeze.dispose();cancelLayout();formatter.cancelPending();preflight?.abort();service.cancel();for(const worker of backgroundWindows)if(!worker.isDestroyed())worker.destroy();try{fs.rmSync(cacheDir,{recursive:true,force:true});}catch{}}
  app.on('will-quit',clean);
  function dispose(){if(disposed)return;disposed=true;clean();if(settingsWindow&&!settingsWindow.isDestroyed())settingsWindow.destroy();if(precacheWindow&&!precacheWindow.isDestroyed())precacheWindow.destroy();app.removeListener('will-quit',clean);ipcMain.removeListener('reader:audio-complete',audioComplete);ipcMain.removeListener('reader:audio-progress',audioProgress);for(const channel of ['reader:open-speech-settings','reader:open-precache','reader:mobile-listen','reader:precache','reader:catalog','reader:chapter-check','reader:chapter-jump','reader:speech-settings','reader:speech','reader:layout','reader:seek-audio','reader:retry-ahead','reader:quick-breeze-voice'])ipcMain.removeHandler(channel);}
- return {openSettings,openPrecache,getPrecache:()=>bookCache.public(),dispose,stop(){cancelLayout();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel({forget:true});}};
+ return {openSettings,openPrecache,getPrecache:()=>bookCache.public(),stepChapter,setDesktopMuted,dispose,stop(){cancelLayout();preflight?.abort();if(!view.webContents.isDestroyed())view.webContents.send('reader:speech-stopped');service.cancel({forget:true});}};
 }
 module.exports={installSpeechHost};

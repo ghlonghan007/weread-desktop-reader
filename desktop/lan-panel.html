@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:"><title>手机局域网收听</title><link rel="stylesheet" href="lan-panel.css"></head><body><main>
+<header><h1>手机局域网收听</h1><p>手机和电脑连同一个 Wi-Fi，用手机浏览器扫码即可收听当前朗读。声音只在局域网内逐段实时传输，不保存、不上传正文或音频。</p></header>
+<section id="off"><button id="start" type="button">开启局域网收听</button></section>
+<section id="on" hidden>
+ <div class="pair"><img id="qr" alt="手机扫码打开收听页"><div><p class="label">配对码</p><p id="code" class="code"></p><p class="label">访问地址</p><ul id="urls"></ul><p class="small">已配对手机：<span id="listeners">0</span></p></div></div>
+ <label class="option"><input id="mute" type="checkbox"> 手机收听时电脑静音（电脑仍负责生成和推进朗读）</label>
+ <button id="stop" type="button" class="secondary">关闭局域网收听</button>
+</section>
+<p id="status" class="status" role="status">仅支持本地 Breeze 或云端声音；系统语音无法传到手机。首次开启时 Windows 可能询问防火墙，请只允许「专用网络」。</p>
+</main><script src="lan-panel.js"></script></body></html>

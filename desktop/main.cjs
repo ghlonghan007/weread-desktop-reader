@@ -9,6 +9,7 @@ const {ListeningView}=require('./listening-view.cjs');
 const {ReaderLock}=require('./reader-lock.cjs');
 const {installReaderZoom}=require('./reader-zoom.cjs');
 const {readerBounds,ReaderLibrary,bookMetadata}=require('./ui-state.cjs');const {installReaderUI}=require('./ui-host.cjs');
+const {LanListenServer}=require('./lan-listen.cjs');const makeQRCode=require('qrcode-generator');
 const smoke=process.argv.includes('--smoke-test');
 if(smoke)app.setPath('userData',path.join(process.cwd(),'work/smoke-profile'));
 else if(!app.isPackaged&&process.env.WEREAD_DEV_PROFILE)app.setPath('userData',path.resolve(process.env.WEREAD_DEV_PROFILE));
@@ -114,6 +115,53 @@ ipcMain.handle('reader:open-preview',async event=>{
  const owned=previewWindow;owned.webContents.on('will-navigate',event=>event.preventDefault());owned.webContents.setWindowOpenHandler(()=>({action:'deny'}));owned.on('closed',()=>{if(previewWindow===owned){previewWindow=null;previewSnapshot=null;}});
  await owned.loadFile(path.join(__dirname,'preview.html'));if(previewSnapshot&&!owned.isDestroyed())owned.webContents.send('reader:preview-text',{text:previewSnapshot.text});return {ok:true};
 });
+const lanPanelURL=pathToFileURL(path.join(__dirname,'lan-panel.html')).href;
+let lanWindow=null,lanMuted=true;
+const PLAYING_STATES=['speaking','buffering'];
+const lan=new LanListenServer({control:lanControl,getStatus:lanStatus,onChange:()=>sendLanState()});
+function lanStatus(){
+ const panel=mode==='reader'?uiHost?.current():null;
+ return {title:mode==='reader'?bookTitle:'',chapter:panel?.chapter||'',state:panel?.state||'idle',engine:panel?.engine||'',rate:library.rate,
+  message:panel?.accessBlocked?'需要在电脑上处理登录、验证或阅读权限，已暂停。':loading?'电脑正在打开书页…':''};
+}
+function waitFor(check,timeout){return new Promise(resolve=>{const started=Date.now();const tick=()=>{if(check())resolve(true);else if(Date.now()-started>timeout)resolve(false);else setTimeout(tick,100);};tick();});}
+async function lanControl({action,value}){
+ if(mode!=='reader'||loading||!uiHost||!speechHost)throw new Error('请先在电脑上打开书页。');
+ const panel=uiHost.current();
+ if(panel?.accessBlocked)throw new Error('需要在电脑上处理登录、验证或阅读权限。');
+ if(action==='rate'){await changeRate(value);return;}
+ if(action==='pause'){if(PLAYING_STATES.includes(panel?.state))await uiHost.command({action:'pause'});return;}
+ if(action==='play'){if(panel?.state==='paused')await uiHost.command({action:'resume'});else if(!panel||panel.state==='idle')await uiHost.command({action:'start'});return;}
+ const playing=PLAYING_STATES.includes(panel?.state);
+ if(playing){await uiHost.command({action:'pause'});await waitFor(()=>uiHost?.current()?.state==='paused',3000);}
+ if(uiHost.current()?.state!=='paused')throw new Error('请先开始朗读，再切换章节。');
+ await speechHost.stepChapter(action==='next-chapter'?1:-1);
+ if(playing&&uiHost?.current()?.state==='paused')await uiHost.command({action:'resume'});
+}
+function lanInfo(){
+ const info={...lan.publicInfo(),muted:lanMuted};
+ if(info.running&&info.urls.length){const qr=makeQRCode(0,'M');qr.addData(`${info.urls[0]}#c=${info.code}`);qr.make();info.qr=qr.createDataURL(5,16);}
+ return info;
+}
+function sendLanState(){if(lanWindow&&!lanWindow.isDestroyed())lanWindow.webContents.send('reader:lan-listen-state',lanInfo());}
+ipcMain.handle('reader:lan-listen',async(event,request)=>{
+ if(!lanWindow||lanWindow.isDestroyed()||event.sender!==lanWindow.webContents||event.senderFrame!==lanWindow.webContents.mainFrame||event.senderFrame.url!==lanPanelURL)return {ok:false,error:'请求无效。'};
+ try{
+  if(request?.action==='start'){
+   await lan.start();speechHost?.setDesktopMuted(lanMuted);
+   console.log(`手机局域网收听已开启：${lan.urls().join(' ')}`);status(`手机局域网收听已开启 · ${lan.urls()[0]}`);
+  }else if(request?.action==='stop'){await lan.stop();speechHost?.setDesktopMuted(false);status('手机局域网收听已关闭。');}
+  else if(request?.action==='mute'&&typeof request.value==='boolean'){lanMuted=request.value;if(lan.running)speechHost?.setDesktopMuted(lanMuted);}
+  else if(request?.action!=='get')return {ok:false,error:'请求无效。'};
+  return {ok:true,...lanInfo()};
+ }catch(error){return {ok:false,error:error.message||'局域网收听未能启动。'};}
+});
+function openLanWindow(){
+ if(lanWindow&&!lanWindow.isDestroyed()){lanWindow.show();lanWindow.focus();return;}
+ lanWindow=new BrowserWindow({parent:win||undefined,width:560,height:560,minWidth:480,minHeight:460,title:'手机局域网收听',backgroundColor:'#100E0C',...(process.platform==='darwin'?{titleBarStyle:'hiddenInset'}:{}),webPreferences:{preload:path.join(__dirname,'lan-panel-preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+ const owned=lanWindow;owned.webContents.on('will-navigate',event=>event.preventDefault());owned.webContents.setWindowOpenHandler(()=>({action:'deny'}));owned.on('closed',()=>{if(lanWindow===owned)lanWindow=null;});
+ void owned.loadFile(path.join(__dirname,'lan-panel.html'));
+}
 async function createWindow(){
  const ses=session.fromPartition(smoke?'reader-smoke':'persist:weread-reader');
  ses.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false));
@@ -138,7 +186,7 @@ async function createWindow(){
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  const ownedView=view;
  uiHost=installReaderUI({ipcMain,win,view,getContext:context,onRate:rate=>changeRate(rate,false),onOption:async(option,value)=>{await library.setOption(option,value);broadcast();},onStart:async()=>{if(library.auto!==true)await library.setOption('auto',true);if(library.prebuffer!==false)await library.setOption('prebuffer',false);await pageLock.prepare();},onPanel:state=>{pageLock.update(state);if(state?.ready&&state.chapter&&isBookURL(state.url))void library.setLastChapter(state.url,state.chapter).then(changed=>{if(changed)broadcast();});broadcast();if(!state)rateAppliedURL='';if(previewSnapshot&&(!state?.ready||state.url!==previewSnapshot.url||state.text!==previewSnapshot.text))closePreview();if(state&&rateAppliedURL!==state.url){rateAppliedURL=state.url;uiHost.send({action:'rate',value:library.rate});}}});const ownedUI=uiHost;
- speechHost=installSpeechHost({app,win,view,readerSession:ses,status,getRate:()=>library.rate,setRate:changeRate,getPanel:()=>uiHost?.current(),getPlaybackOptions:()=>({auto:library.auto,prebuffer:library.prebuffer}),getReaderViewport:()=>{if(!win||win.isDestroyed())return null;const [width,height]=win.getContentSize();return {...readerBounds({width,height},'reader'),zoom:.5};},onOpenCachedBook:openCachedBook});const ownedSpeech=speechHost;
+ speechHost=installSpeechHost({app,win,view,readerSession:ses,status,getRate:()=>library.rate,setRate:changeRate,getPanel:()=>uiHost?.current(),getPlaybackOptions:()=>({auto:library.auto,prebuffer:library.prebuffer}),getReaderViewport:()=>{if(!win||win.isDestroyed())return null;const [width,height]=win.getContentSize();return {...readerBounds({width,height},'reader'),zoom:.5};},onOpenCachedBook:openCachedBook,onAudio:command=>lan.audio(command),onAudioProgress:progress=>lan.progress(progress)});const ownedSpeech=speechHost;if(lan.running)speechHost.setDesktopMuted(lanMuted);
  zoomHost=installReaderZoom({ipcMain,win,view,library,getContext:context,beforeZoom:()=>{speechHost?.stop();closePreview();uiHost?.clear();uiHost?.send({action:'invalidate'});},afterZoom:value=>{broadcast();status(`正文缩放 ${Math.round(value*100)}% · 点击朗读重新识别当前页。`);}});const ownedZoom=zoomHost;
  let failedDocument=false;
  view.webContents.on('did-start-navigation',(_event,_url,isInPlace,isMainFrame)=>{if(isMainFrame&&!isInPlace)failedDocument=false;});
@@ -165,11 +213,12 @@ if(!smoke&&!process.env.WEREAD_DEV_PROFILE&&!app.requestSingleInstanceLock()){
  app.whenReady().then(()=>{
   Menu.setApplicationMenu(Menu.buildFromTemplate([
    ...(process.platform==='darwin'?[{role:'appMenu'}]:[]),{role:'editMenu'},
-   {label:'阅读',submenu:[{label:'最近打开的书',click:()=>showHome()},{label:'官方书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'预缓存 · 下载器',accelerator:'CmdOrCtrl+Shift+D',click:()=>speechHost?.openPrecache()},{label:'语音设置',click:()=>speechHost?.openSettings()},{label:'正文 Agent 设置',click:()=>speechHost?.openSettings('layout')},{label:'缩小正文',accelerator:'CmdOrCtrl+-',click:()=>{if(win?.isFocused())void zoomHost?.set('out').catch(error=>status(error.message));}},{label:'放大正文',accelerator:'CmdOrCtrl+=',click:()=>{if(win?.isFocused())void zoomHost?.set('in').catch(error=>status(error.message));}},{label:'正文恢复 100%',accelerator:'CmdOrCtrl+0',click:()=>{if(win?.isFocused())void zoomHost?.set('reset').catch(error=>status(error.message));}},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>{if(!pageLock?.locked)view?.webContents.reload();}}]},
+   {label:'阅读',submenu:[{label:'最近打开的书',click:()=>showHome()},{label:'官方书架 / 登录',click:()=>void load('https://weread.qq.com/')},{label:'预缓存 · 下载器',accelerator:'CmdOrCtrl+Shift+D',click:()=>speechHost?.openPrecache()},{label:'语音设置',click:()=>speechHost?.openSettings()},{label:'手机局域网收听…',click:()=>openLanWindow()},{label:'正文 Agent 设置',click:()=>speechHost?.openSettings('layout')},{label:'缩小正文',accelerator:'CmdOrCtrl+-',click:()=>{if(win?.isFocused())void zoomHost?.set('out').catch(error=>status(error.message));}},{label:'放大正文',accelerator:'CmdOrCtrl+=',click:()=>{if(win?.isFocused())void zoomHost?.set('in').catch(error=>status(error.message));}},{label:'正文恢复 100%',accelerator:'CmdOrCtrl+0',click:()=>{if(win?.isFocused())void zoomHost?.set('reset').catch(error=>status(error.message));}},{label:'刷新阅读页',accelerator:'CmdOrCtrl+R',click:()=>{if(!pageLock?.locked)view?.webContents.reload();}}]},
    {role:'windowMenu'}
   ]));
   return createWindow();
  }).catch(()=>{console.error('Desktop startup failed.');app.exit(1);});
- app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
+ app.on('window-all-closed',()=>{void lan.stop();if(process.platform!=='darwin')app.quit();});
+ app.on('will-quit',()=>{void lan.stop();});
  app.on('activate',()=>{if(!win)void createWindow();});
 }

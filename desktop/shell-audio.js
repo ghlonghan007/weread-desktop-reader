@@ -1,10 +1,12 @@
 'use strict';
-let current=null;
+let current=null,muted=false;
 function clear(){if(!current)return;const old=current;current=null;for(const event of ['ended','error','loadedmetadata','durationchange','timeupdate','play','pause','seeking','seeked','canplay'])old.audio['on'+event]=null;old.audio.pause();old.audio.removeAttribute('src');old.audio.load();URL.revokeObjectURL(old.url);}
 window.reader.onAudio(command=>{
+ if(command.type==='mute'){muted=command.muted===true;if(current)current.audio.muted=muted;return;}
  if(command.type==='stop'){clear();return;}
  if(command.type==='play'){
-  clear();const url=URL.createObjectURL(new Blob([command.audio],{type:command.mimeType==='audio/wav'?'audio/wav':'audio/mpeg'})),audio=new Audio(url),id=command.id,entry={audio,id,url,paused:command.paused===true,initialized:false};current=entry;
+  if(typeof command.muted==='boolean')muted=command.muted;
+  clear();const url=URL.createObjectURL(new Blob([command.audio],{type:command.mimeType==='audio/wav'?'audio/wav':'audio/mpeg'})),audio=new Audio(url),id=command.id,entry={audio,id,url,paused:command.paused===true,initialized:false};current=entry;audio.muted=muted;
   const complete=ok=>{if(current?.id!==id)return;clear();window.reader.audioComplete({id,ok});};
   const progress=()=>{if(current!==entry||!Number.isFinite(audio.duration)||audio.duration<=0||!Number.isFinite(audio.currentTime))return;window.reader.audioProgress?.({id,time:audio.currentTime,duration:audio.duration,paused:audio.paused});};
   const play=()=>{if(current===entry)void audio.play().catch(()=>complete(false));};
